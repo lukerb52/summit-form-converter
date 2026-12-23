@@ -625,8 +625,36 @@ git push origin archive/pre-1.0
 git push --force origin master
 ```
 
-*7. Public remote — `master` and the tag only.* Never `--all` or `--mirror`: that
-would carry `archive/pre-1.0` with it.
+*7. Public remote — `master` and the tag only.* `gh` (2.107 is installed) makes the
+repository from this checkout and adds the remote in one step. `--source=.` means “use
+the repo that is here”, `--remote=public` keeps `origin` pointing at the LAN server,
+and `--push` sends **the current branch only** — so be on `master`, and never reach for
+`--all` or `--mirror`, which would carry `archive/pre-1.0` with it.
+
+```sh
+gh auth login                     # once, if `gh auth status` is not already clean
+git switch master
+
+# Private first: look the repository over on the web before the world can.
+gh repo create summit-form-converter --source=. --remote=public --private --push \
+    --description "Turn lumber PDFs into spreadsheets: OCR, content packs, review marks"
+
+git push public v1.0.0            # --push does not carry tags
+```
+
+When it looks right, flip it open and attach the release:
+
+```sh
+gh repo edit --visibility public --accept-visibility-change-consequences
+gh release create v1.0.0 \
+    dist/SummitFormConverter-1.0.0-setup.exe \
+    dist/summit-form-converter-1.0.0-1-any.pkg.tar.zst \
+    dist/SummitFormConverter-1.0.0-linux-x86_64-glibc2.44.tar.xz \
+    dist/summit_form_converter-1.0.0-py3-none-any.whl \
+    --title "Summit Form Converter 1.0.0" --notes-file RELEASE_NOTES.md
+```
+
+Without `gh` it is the same two pushes against a repository made by hand:
 
 ```sh
 git remote add public git@github.com:<owner>/summit-form-converter.git
