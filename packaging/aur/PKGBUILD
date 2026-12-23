@@ -1,0 +1,73 @@
+# Maintainer: Constantine Luke Matthew Bubar <luke at coldmail dot xyz>
+#
+# AUR package for Summit Form Converter. Built from the public release tarball
+# produced by packaging/make-source-tarball.sh. Content packs are separate
+# (proprietary) and deliberately NOT part of this package.
+pkgname=summit-form-converter
+pkgver=1.0.0
+pkgrel=1
+pkgdesc='Convert PDF tables, scans and CSVs into clean, editable data (Qt desktop app)'
+arch=('any')
+url='https://example.invalid/summit-form-converter'
+license=('GPL-3.0-or-later')
+depends=(
+  'python'
+  'python-pyqt6'
+  'python-pyqt6-pdf'
+  'python-pandas'
+  'python-openpyxl'
+  'python-tabulate'
+  'python-jinja'
+  'python-regex'
+  'python-pymupdf'
+  'python-pdfminer'
+  'python-pdfplumber'   # AUR
+  'python-pillow'
+  'python-numpy'
+  'python-opencv'
+)
+optdepends=(
+  'ocrmypdf: OCR for scanned PDFs (AUR)'
+  'tesseract: OCR engine for guided and table OCR'
+  'tesseract-data-eng: English OCR language data'
+  'ghostscript: needed by OCRmyPDF'
+  'python-camelot: extra table-extraction engine (AUR; Summit falls back to pdfplumber without it)'
+)
+makedepends=('python-build' 'python-installer' 'python-setuptools' 'python-wheel')
+checkdepends=('xorg-server-xvfb')
+source=("$pkgname-$pkgver.tar.gz::$url/releases/download/v$pkgver/$pkgname-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cd "$pkgname-$pkgver"
+  python -m build --wheel --no-isolation
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+  # Import every packaged module and start the GUI offscreen, without the network.
+  local site
+  site="$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
+  rm -rf "$srcdir/check-root"
+  python -m installer --destdir="$srcdir/check-root" dist/*.whl
+  QT_QPA_PLATFORM=offscreen SUMMIT_INSTALL_KIND=system-package \
+    PYTHONPATH="$srcdir/check-root$site${PYTHONPATH:+:$PYTHONPATH}" \
+    python packaging/smoke_check.py
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  python -m installer --destdir="$pkgdir" dist/*.whl
+  install -Dm644 packaging/summit-form-converter.desktop \
+    "$pkgdir/usr/share/applications/summit-form-converter.desktop"
+  install -Dm644 packaging/summit-form-converter.svg \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/summit-form-converter.svg"
+  install -Dm644 packaging/summit-form-converter.png \
+    "$pkgdir/usr/share/icons/hicolor/256x256/apps/summit-form-converter.png"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 NOTICE "$pkgdir/usr/share/licenses/$pkgname/NOTICE"
+  install -Dm644 TRADEMARKS.md "$pkgdir/usr/share/licenses/$pkgname/TRADEMARKS.md"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 PACK_FORMAT.md "$pkgdir/usr/share/doc/$pkgname/PACK_FORMAT.md"
+  install -Dm644 AUTOMATION.md "$pkgdir/usr/share/doc/$pkgname/AUTOMATION.md"
+}

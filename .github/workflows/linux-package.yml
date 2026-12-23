@@ -1,0 +1,93 @@
+name: Linux Arch package (manual, provisioned runner)
+
+# No pull_request trigger: this runner must never execute untrusted PR code.
+# See packaging/aur/README.md for provisioning and AUR dependency review.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  arch-package:
+    runs-on: [self-hosted, Linux, X64, summit-arch-packaging]
+    timeout-minutes: 60
+    env:
+      QT_QPA_PLATFORM: offscreen
+      SUMMIT_INSTALL_KIND: system-package
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require an unprivileged, provisioned Arch runner
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0 || { echo 'makepkg must not run as root'; exit 1; }
+          test -f /etc/arch-release
+          for tool in git makepkg pacman python sha256sum namcap; do command -v "$tool"; done
+          python -m unittest -v tests.test_linux_packaging
+          version=$(PYTHONPATH=src python -c 'import appinfo; print(appinfo.__version__)')
+          if [ "$GITHUB_REF_TYPE" = tag ]; then test "$GITHUB_REF_NAME" = "v$version"; fi
+      - name: Archive committed source and prepare local-only recipe
+        run: |
+          set -euo pipefail
+          sh packaging/make-source-tarball.sh HEAD "$PWD/dist"
+          mkdir -p build/arch artifacts
+          cp packaging/aur/PKGBUILD build/arch/PKGBUILD
+          cp dist/summit-form-converter-*.tar.gz build/arch/
+          # Only this disposable copy replaces the not-yet-public URL and SKIP.
+          # Retain build/check/package functions and all dependency checks.
+          python - <<'PY'
+          from pathlib import Path
+          import hashlib
+          import shlex
+          archives = list(Path('build/arch').glob('summit-form-converter-*.tar.gz'))
+          assert len(archives) == 1, archives
+          archive = archives[0]
+          digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+          with Path('build/arch/PKGBUILD').open('a') as recipe:
+              recipe.write('\n# CI local-source overlay; NOT the published AUR recipe.\n')
+              recipe.write('source=(' + shlex.quote(archive.name) + ')\n')
+              recipe.write('sha256sums=(' + shlex.quote(digest) + ')\n')
+          PY
+      - name: Build actual pacman package with dependency checks and smoke check
+        run: |
+          set -euo pipefail
+          cd build/arch
+          # Missing official OR AUR dependencies fail here; no pip/system mutation,
+          # no dependency bypass, no automatic execution of unreviewed AUR recipes.
+          makepkg --printsrcinfo > ../../artifacts/BUILD.SRCINFO
+          makepkg --cleanbuild --force
+          cp ./*.pkg.tar.zst ../../artifacts/
+          cp PKGBUILD ../../artifacts/BUILD.PKGBUILD
+      - name: Lint recipe and package on native Arch
+        run: |
+          set -euo pipefail
+          namcap build/arch/PKGBUILD | tee artifacts/NAMCAP-RECIPE.txt
+          namcap build/arch/*.pkg.tar.zst | tee artifacts/NAMCAP-PACKAGE.txt
+          if grep -E '(^| )E: ' artifacts/NAMCAP-*.txt; then
+            echo 'namcap reported packaging errors; review the uploaded logs.'
+            exit 1
+          fi
+      - name: Collect corresponding source, notices and checksums
+        run: |
+          set -euo pipefail
+          cp dist/summit-form-converter-*.tar.gz LICENSE NOTICE TRADEMARKS.md artifacts/
+          pacman -Q > artifacts/BUILD-DEPENDENCIES.txt
+          {
+            printf 'Source commit: %s\nSource ref: %s\n' "$(git rev-parse HEAD)" "$GITHUB_REF"
+            printf '%s\n' 'Local-source CI overlay; not verification of a public AUR release.' \
+              'Unsigned Arch package; rolling dependency versions, not bit-reproducible.' \
+              'Corresponding application source: accompanying summit-form-converter-*.tar.gz'
+          } > artifacts/SOURCE-REFERENCE.txt
+          (cd artifacts && sha256sum -- * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: summit-linux-arch-unsigned-${{ github.sha }}
+          path: artifacts/*
+          if-no-files-found: error
+          retention-days: 30

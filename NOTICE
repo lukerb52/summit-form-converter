@@ -1,0 +1,40 @@
+Summit Form Converter
+Copyright (C) 2026 Constantine Luke Matthew Bubar
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License along with
+this program (the LICENSE file). If not, see <https://www.gnu.org/licenses/>.
+
+SPDX-License-Identifier: GPL-3.0-or-later
+
+Scope
+-----
+This licence covers the Summit Form Converter application and the content-pack
+engine and format specification (PACK_FORMAT.md). Anyone may write, use and
+distribute content packs for it under terms of their choosing.
+
+Content packs are separate works. Packs are declarative JSON data read by the
+engine, not executable code linked into it, so a pack is not a modified version
+of this program. Each pack is governed by the licence named in its own
+manifest.json and LICENSE.txt. Summit's official packs are proprietary; see
+their LICENSE.txt.
+
+Third-party components
+----------------------
+Summit uses third-party libraries, each under its own licence, including PyQt6
+and PyQt6-Pdf (GPL-3.0 or commercial, Riverbank Computing), Qt (LGPL/GPL or
+commercial, The Qt Company), PyMuPDF (AGPL-3.0 or commercial, Artifex),
+pandas, camelot-py, pdfplumber, openpyxl and others. Their licences apply to
+those components. See RELEASE_CHECKLIST.md before distributing bundled builds.
+
+Trademarks
+----------
+The GPL grants no trademark rights; see TRADEMARKS.md.

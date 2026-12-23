@@ -1,0 +1,48 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "summit-form-converter"
+dynamic = ["version"]
+description = "Cross-platform AI-assisted PDF and table form converter"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+authors = [{ name = "Constantine Luke Matthew Bubar", email = "luke@coldmail.xyz" }]
+requires-python = ">=3.10"
+dependencies = [
+  "PyQt6>=6.6,<7",
+  "PyQt6-Pdf>=6.6,<7",
+  "pandas>=2.1",
+  "openpyxl>=3.1",
+  "tabulate>=0.9",
+  "Jinja2>=3.1",
+  "pdfplumber>=0.11",
+  "regex>=2024.5.15",
+  "PyMuPDF>=1.23",
+]
+
+[project.optional-dependencies]
+camelot = ["camelot-py>=0.11"]
+plumber = ["pdfplumber>=0.11"]
+table-ocr = ["PyMuPDF>=1.23", "Pillow>=10", "opencv-python-headless>=4.8", "numpy>=1.24"]
+# Experimental local AI OCR. The model itself is not downloaded by Summit.
+florence = ["torch>=2.2", "transformers>=4.57"]
+
+[project.scripts]
+summit-packs = "contentpacks:main"
+summit-pack-test = "packengine:main"
+summit-table-ocr = "tableocr:main"
+# convert / tool / tools / mcp / agent without a window; a console program, so it prints on Windows too.
+summit-cli = "main:cli"
+
+[project.gui-scripts]
+summit-form-converter = "main:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "appinfo.__version__" }
+
+[tool.setuptools]
+# Application modules live in src/ (tests in tests/, release tooling in packaging/).
+package-dir = { "" = "src" }
+py-modules = ["appinfo", "frozen_selftest", "runtime_bootstrap", "processcontrol", "heading_correction", "linked_cells", "review_widgets", "steplist", "source_navigation", "reviewguide", "guidedocr", "guidedreview", "dependency_manager", "dependency_dialog", "first_run", "first_run_dialog", "main", "gui", "workspace_widgets", "ai_assistant", "datastudio", "filetools", "importfile", "ocrpdf", "pdftotable", "tableocr", "florenceocr", "contentpacks", "packengine", "supplemental_tallies", "packinglist", "packinglist_dialog", "export_tables", "pdforganizer", "sheet_remap", "subtotals", "pdfsourceview", "tallyextract", "savefile", "sheet_ops", "templategen", "exporters", "prompter", "automation_session", "automation_tools", "automation_cli", "page_images", "mcp_server", "llm_providers", "llm_agent", "llm_panel"]

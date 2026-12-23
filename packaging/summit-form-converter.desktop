@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Summit Form Converter
+GenericName=PDF Table Converter
+Comment=Convert PDF tables, scans and CSVs into clean, editable data
+Exec=summit-form-converter %f
+TryExec=summit-form-converter
+Icon=summit-form-converter
+Terminal=false
+Categories=Office;Spreadsheet;
+MimeType=application/pdf;text/csv;
+Keywords=PDF;CSV;OCR;table;converter;spreadsheet;
+StartupNotify=true
+StartupWMClass=summit-form-converter

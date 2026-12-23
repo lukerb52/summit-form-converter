@@ -1,0 +1,34 @@
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+project_tmp/
+*.spec
+!packaging/windows/summit.spec
+build/
+dist/
+.DS_Store
+packaging/*.tar.gz
+packaging/pkg/
+packaging/src/
+packaging/*.pkg.tar.*
+noship
+*.summitfc
+.e2e*/
+.repro-*/
+.qtpdf-venv*/
+.merge-venv/
+*.xlsx
+# Exports saved into the checkout root by a source run.
+/*.pdf
+/*.tex
+/*.csv
+/*.zip
+# Working folders that must never reach a public repository: scratch output, a
+# stray virtualenv (it holds absolute paths) and the assistant's own memory.
+.work/
+.scratch/
+.lc-venv/
+.agentty/

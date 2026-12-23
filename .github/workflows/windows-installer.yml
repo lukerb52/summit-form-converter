@@ -1,0 +1,94 @@
+name: Windows installer
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    name: Unsigned installer (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONUTF8: '1'
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Verify Python launcher and release version
+        run: |
+          py -3.12 -c "import struct, sys; assert sys.version_info[:2] == (3, 12); assert struct.calcsize('P') == 8"
+          if ($LASTEXITCODE -ne 0) { throw 'Python 3.12 x64 launcher unavailable' }
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $version = (py -3.12 -c "import sys; sys.path.insert(0, 'src'); import appinfo; print(appinfo.__version__)").Trim()
+            if ($LASTEXITCODE -ne 0 -or $env:GITHUB_REF_NAME -ne "v$version") {
+              throw 'Release tag must match appinfo.__version__'
+            }
+          }
+      - name: Install Inno Setup 6
+        run: |
+          choco install innosetup --version=6.4.3 --yes --no-progress --limit-output
+          if ($LASTEXITCODE -notin @(0, 1641, 3010)) { throw 'Inno Setup installation failed' }
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            throw 'Inno Setup 6 compiler not found'
+          }
+      - name: Install native OCR tool for installer validation
+        run: |
+          choco install tesseract --yes --no-progress --limit-output
+          if ($LASTEXITCODE -notin @(0, 1641, 3010)) { throw 'Tesseract installation failed' }
+          'SUMMIT_SMOKE_OCR=1' | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Archive corresponding application source from this commit
+        shell: bash
+        run: PYTHON=python sh packaging/make-source-tarball.sh HEAD "$PWD/dist"
+      - name: Build, test offscreen, freeze and compile installer
+        run: |
+          & ./packaging/windows/build-installer.ps1
+          if (-not $?) { throw 'Installer build failed' }
+      - name: Validate installed application and uninstaller
+        run: |
+          & ./packaging/windows/validate-installer.ps1
+          if (-not $?) { throw 'Installed application validation failed' }
+      - name: Collect source reference, notices and SHA256 checksums
+        run: |
+          $out = New-Item -ItemType Directory -Force artifacts
+          Copy-Item dist/SummitFormConverter-*-setup.exe, dist/summit-form-converter-*.tar.gz $out
+          Copy-Item LICENSE, NOTICE, TRADEMARKS.md $out
+          $commit = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve source revision' }
+          @("Source commit: $commit", "Source ref: $env:GITHUB_REF", 'Corresponding application source: accompanying summit-form-converter-*.tar.gz', 'Unsigned build; no Authenticode signature is asserted.', 'Dependency versions are resolved at build time; this is not a bit-reproducible build.') | Set-Content artifacts/SOURCE-REFERENCE.txt -Encoding utf8
+          & ./build/win-venv/Scripts/python.exe -m pip freeze | Set-Content artifacts/BUILD-DEPENDENCIES.txt -Encoding utf8
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot record dependencies' }
+          Get-ChildItem artifacts -File | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          } | Set-Content artifacts/SHA256SUMS -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: summit-windows-unsigned-${{ matrix.os }}-${{ github.sha }}
+          path: artifacts/*
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload validation logs even on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: summit-windows-validation-${{ matrix.os }}-${{ github.sha }}
+          path: ${{ runner.temp }}/summit-installer-validation-*/logs/*
+          if-no-files-found: ignore
+          retention-days: 14

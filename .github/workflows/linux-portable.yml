@@ -1,0 +1,67 @@
+name: Linux portable installer
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    # Build on the oldest supported glibc, not the developer's rolling distro.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Prepare build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libopengl0 libxkbcommon0 libxcb-cursor0 libgl1 tesseract-ocr tesseract-ocr-eng
+          python -m pip install -r requirements.txt opencv-python-headless 'pyinstaller==6.*'
+      - name: Test source
+        env:
+          QT_QPA_PLATFORM: offscreen
+          MPLCONFIGDIR: ${{ runner.temp }}/mpl
+          XDG_CONFIG_HOME: ${{ runner.temp }}/summit-config
+        run: python -m unittest discover -q
+      - name: Build Linux bundle and exercise it
+        env:
+          SUMMIT_SMOKE_OCR: '1'
+          QT_QPA_PLATFORM: offscreen
+          MPLCONFIGDIR: ${{ runner.temp }}/mpl
+          XDG_CONFIG_HOME: ${{ runner.temp }}/summit-config
+        run: |
+          python -m PyInstaller --noconfirm --clean packaging/windows/summit.spec
+          python packaging/windows/frozen_smoke.py dist/SummitFormConverter/SummitFormConverter
+      - name: Build installer and corresponding source
+        run: |
+          sh packaging/linux/build-portable.sh dist/SummitFormConverter
+          sh packaging/make-source-tarball.sh HEAD
+          python packaging/release_check.py --public --artifact dist/summit-form-converter-*.tar.gz
+          python -m pip freeze > dist/build-dependencies.txt
+          git rev-parse HEAD > dist/SOURCE_REVISION.txt
+          cp LICENSE NOTICE TRADEMARKS.md dist/
+          cd dist
+          sha256sum *.tar.xz *.tar.gz > SHA256SUMS
+      - name: Upload unsigned artifacts for owner review
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-portable-x86_64
+          if-no-files-found: error
+          path: |
+            dist/*.tar.xz
+            dist/*.tar.gz
+            dist/SHA256SUMS
+            dist/SOURCE_REVISION.txt
+            dist/build-dependencies.txt
+            dist/LICENSE
+            dist/NOTICE
+            dist/TRADEMARKS.md
