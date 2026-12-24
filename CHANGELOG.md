@@ -1,0 +1,45 @@
+# Changelog
+
+Summit Form Converter. Dates are the day the version was tagged.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
+project uses [semantic versioning](https://semver.org/): a patch release changes no
+file format, no pack API and no command line.
+
+## [1.0.1] — unreleased
+
+### Added
+
+- **Choose several tables at once in the Export step.** Click a table, then
+  shift-click another for the whole run between them (Ctrl-click adds one), and
+  ticking any table in that selection ticks them all. Leaving ten of twelve tables
+  out of an export is now two clicks instead of ten. **Tick** and **Untick** buttons
+  do the same for whatever is selected, and dragging a selection still reorders it.
+- **Help → Report a problem or request a feature…** Write what went wrong (or what
+  you would like) at the top, see in full what Summit would send, and choose where it
+  goes: a new GitHub issue with the report already written, your own email client, or
+  the clipboard. A picture of the window is saved beside the report so it can be
+  attached, and Summit sends nothing by itself — no network call, no telemetry. What
+  it collects is its own facts: version, install kind, operating system, which OCR
+  tools are present, how many tables and open checks are in the document. Cell values
+  never go; the document is named only while **Include the document's name** is
+  ticked; keys and sign-ins are never read. The same reporter is one click away as a
+  blue **Report a problem** button at the right end of the menu bar.
+
+## [1.0.0] — 2026-12-22
+
+First public release.
+
+### Added
+
+- Five-step workflow: Import, Organize PDF, Scan options, Edit, Export, with the
+  source page beside the spreadsheet and ✓ marks on every value that needs checking.
+- Content packs: supplier layouts as data, installed from a `.summitpack` archive or
+  a directory, enabled and removed in **Content packs → Manage content packs…**
+- Exports: `.xlsx`, PDF report, a zip of CSVs, JSON, and the Summit packing list;
+  **Tables to export** picks which tables go out and in what order.
+- Automation: `summit-cli convert | tool | tools | mcp | agent`, an MCP server for
+  agent apps, and the in-app Assistant with sign-in to a Claude Pro or Max
+  subscription, an API key, or a model on your own computer.
+- Windows installer with Python, Qt, Tesseract and Ghostscript inside it; an Arch
+  package; a portable Linux archive; a wheel.

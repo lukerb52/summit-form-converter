@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from openpyxl import load_workbook
-from PyQt6.QtCore import QModelIndex, Qt
+from PyQt6.QtCore import QItemSelectionModel, QModelIndex, Qt
 from PyQt6.QtGui import QKeySequence
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox
@@ -125,6 +125,13 @@ class ExportTablesWindowTests(unittest.TestCase):
             self.window.export_data(kind)
         error.assert_not_called()
         return path
+
+    def select(self, *rows):
+        """Select those rows, as a click then a shift-click (or Ctrl-click) does."""
+        self.panel.list.clearSelection()
+        for row in rows:
+            self.panel.list.item(row).setSelected(True)
+        self.panel.list.setCurrentRow(rows[-1], QItemSelectionModel.SelectionFlag.NoUpdate)
 
     def test_every_table_is_listed_as_the_edit_step_lists_them(self):
         w = self.window
@@ -328,6 +335,64 @@ try:
     from test_any_pack_packinglist import SUMMIT, TABLE
 except ImportError:  # pragma: no cover - the packing-list tests are always shipped together
     SUMMIT = TABLE = None
+
+
+class ExportSelectionTests(ExportTablesWindowTests):
+    """Choosing several tables at once: shift-click a run, then tick or untick the lot."""
+
+    def test_unticking_one_of_a_selection_unticks_them_all(self):
+        self.select(0, 1)
+        self.untick(1)     # the person clicks one box of the two selected
+        self.assertEqual(self.listed(), [('Bundles', False), ('Tally detail', False),
+                                         ('Raw extraction', True)])
+        self.assertEqual(self.panel.status.text(), 'Exporting 1 of 3 tables in the Edit step’s order.')
+        self.assertEqual(self.window._export_names(), ['Raw extraction'])
+
+    def test_ticking_one_of_a_selection_ticks_them_all(self):
+        for row in range(3):
+            self.untick(row)
+        self.select(0, 1, 2)
+        self.panel.list.item(0).setCheckState(Qt.CheckState.Checked)
+        self.assertEqual([included for _name, included in self.listed()], [True, True, True])
+
+    def test_a_table_outside_the_selection_is_left_alone(self):
+        self.select(0, 1)
+        self.untick(2)     # not one of the selected rows
+        self.assertEqual(self.listed(), [('Bundles', True), ('Tally detail', True),
+                                         ('Raw extraction', False)])
+
+    def test_one_selected_table_still_toggles_by_itself(self):
+        self.select(1)
+        self.untick(1)
+        self.assertEqual(self.listed(), [('Bundles', True), ('Tally detail', False),
+                                         ('Raw extraction', True)])
+
+    def test_the_tick_and_untick_buttons_work_on_the_selection(self):
+        self.select(0, 2)
+        self.assertTrue(self.panel.untick_button.isEnabled())
+        self.assertFalse(self.panel.tick_button.isEnabled(), 'both are ticked already')
+        self.assertTrue(self.panel.set_selected(False))
+        self.assertEqual(self.listed(), [('Bundles', False), ('Tally detail', True),
+                                         ('Raw extraction', False)])
+        self.assertTrue(self.panel.tick_button.isEnabled())
+        self.assertTrue(self.panel.set_selected(True))
+        self.assertEqual([included for _name, included in self.listed()], [True, True, True])
+        self.assertFalse(self.panel.set_selected(True), 'nothing left to change')
+
+    def test_the_selection_is_reported_in_list_order(self):
+        self.select(2, 0)
+        self.assertEqual(self.panel.selected_names(), ['Bundles', 'Raw extraction'])
+
+    def test_several_tables_can_be_chosen_at_once(self):
+        from PyQt6.QtWidgets import QAbstractItemView
+        self.assertEqual(self.panel.list.selectionMode(),
+                         QAbstractItemView.SelectionMode.ExtendedSelection)
+
+    def test_unticking_a_run_still_exports_the_rest(self):
+        self.select(0, 1)
+        self.untick(0)
+        workbook = load_workbook(self.export('xlsx'))
+        self.assertEqual(workbook.sheetnames, ['Raw extraction'])
 
 
 @unittest.skipUnless(SUMMIT and SUMMIT.is_dir(), 'Summit packing-list content pack not checked out')

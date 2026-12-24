@@ -49,7 +49,10 @@ contract is `PACK_FORMAT.md` in this repo.
    `source_crop_zoom`; **Zoomed crop** (`show_source_crop`) still decides whether the
    preview is shown at all.
 5. **Export**: **Tables to export** (`export_tables.py`) ticks and orders the tables
-   every format writes; default is every table in the Edit selector's order. The page
+   every format writes; default is every table in the Edit selector's order. Several
+   tables are chosen at once as in a file manager (shift-click a run, Ctrl-click to
+   add): ticking one of a selection ticks them all (`_spread`), and **Tick** /
+   **Untick** do the same for the selection. The page
    sits in a scroll area so short windows scroll instead of squeezing its cards.
 
 ### Repository layout
@@ -88,6 +91,7 @@ For a source run `appinfo.bundle_root()` is the checkout (not `src/`), so bundle
 | `ai_assistant.py` | Rule-based helpers behind **Auto clean** and the field map (**no chat UI; not an ML model**) |
 | `exporters.py` | The Export step's writers as functions of `(bundle, names, path)`: Excel, PDF report (`report_html` + `print_html`), CSV zip, JSON; `cell_needs_recheck`. `MainWindow._write_*` are thin wrappers |
 | `prompter.py` | Every dialog in `gui.py`, the organizer, guided review and Data Studio: Qt dialogs for a person; under `prompter.automated(...)` answers by key or the Esc answer, recorded, never shown |
+| `bugreport.py` | **Help → Report a problem or request a feature…** (and the blue **Report a problem** button in the menu bar's right corner): `collect` (this install, this machine, this document — never a cell value, never a key), `report_text`, `ReportDialog` (what the person writes first, then a full preview), `issue_url` / `mail_url` (a GitHub issue or the person's own mail client), a window picture saved beside the report. Summit sends nothing itself |
 | `automation_session.py` | `HeadlessSession` (offscreen `MainWindow`, private copy of the user's settings, prompts automated always or only during calls) and `GuiSession`: allowed folders, input protection, one undo step per tool call, ✓ marks with provenance, jobs (`start_job`/`run_job`/`poll_jobs`) for work that outlives a call, front-end hooks `on_wait`, `confirm`, `call_seconds` |
 | `automation_tools.py` | Tool registry (24 tools, JSON schemas, validator, access classes read/run/edit/write, MCP annotations, result caps); `call(session, name, args)`, `call_with_images` (rendered pages come back separately) |
 | `page_images.py` | `Pages.from_plan(organizer.plan())` / `Pages.from_file(pdf)`: pages as JPEGs (≤ 1.15 MP), zoomed regions (≤ 400 DPI, cell outlined), page text, ignore regions outlined; never writes |
@@ -544,6 +548,13 @@ The following is committed in `69d0a1e` ("work in progress"):
   (`tests/__init__.py` redirecting the two AI files, the same in `test_sign_in.py`,
   `test_llm_providers.py` and `SignInFirstTests`), plus `tests/test_build_commands.py`
   for both; this file, including **Before going public** below.
+- **1.0.1** (`appinfo.__version__`, `packaging/aur/PKGBUILD`, `CHANGELOG.md`): choosing
+  several tables at once in the Export step (`export_tables.py`, `ExportSelectionTests`)
+  and **Help → Report a problem or request a feature…** (`bugreport.py`,
+  `MainWindow.report_problem`, `MainWindow._add_report_button` — the same reporter as a
+  blue button in the menu bar's top-right corner, `datastudio.add_help_menu` now returns
+  its menu, `tests/test_bugreport.py`). `RELEASE_NOTES.md` still describes 1.0.0: rewrite
+  it, with fresh checksums, when 1.0.1 is built.
 
 Content packs in `../sfp_content_packs/packs`: `turman-mercer` (invoice
 summaries), `turman-mercer-packing-list` (bundles + Bundle Tallies, v1.1.0),
@@ -687,6 +698,31 @@ git push --force --all origin    # filter-repo removes the remote on purpose
 
 **Before the binaries are public.**
 
+- **The Windows install is already “accept the licence, click Install, run”.** Python
+  ships *inside* the bundle (`_internal/`, PyInstaller onedir), so nothing is
+  downloaded and nothing is installed system-wide; `first_run.py` refuses `--first-run`
+  for a frozen install (“this frozen install ships its own Python libraries”) and the
+  self-test reports `python not managed`. Per-user by default, no administrator rights.
+- **The one thing that was not automatic is OCR, and it now is.** A build made without
+  `--tesseract DIR --ghostscript DIR` has no `ocr-tools/`, so a scanned PDF sends the
+  person to **Preferences → Dependencies and Python runtime**, which on Windows can
+  only *show* a Chocolatey command to run as administrator
+  (`dependency_dialog.show_chocolatey_help`). **Done 2026-12-23:** the 1.0.0 installer
+  is built with Tesseract 5.5.6 and Ghostscript 10.08.1 staged from the build's own
+  Wine prefix, so it needs nothing from the user at all (bundle 425 → 646 MB, installer
+  228 MB). Keep building it that way:
+  `sh build-windows --tesseract "…/Tesseract-OCR" --ghostscript "…/gs10.08.1"`.
+  The spec copies `build/ocr-tools` to `ocr-tools` *inside* the PyInstaller data
+  directory, so the files live at `_internal/ocr-tools/…` — which is exactly where
+  `dependency_manager._bundled_tool_path` looks, since `appinfo.bundle_root()` returns
+  `sys._MEIPASS`. Do not “fix” one without the other. Staging the tools: the Mannheim
+  mirror now 403s non-browser agents, so take Tesseract from its GitHub release
+  (`tesseract-ocr/tesseract` → `tesseract-ocr-w64-setup-5.5.6.20261219.exe`, SHA-256
+  `094084a2…`, the URL Microsoft's winget manifest names) and Ghostscript from
+  `ArtifexSoftware/ghostpdl-downloads` (`gs10081w64.exe`); install both into
+  `build/wine-prefix` with `wine <installer> /S`. Ghostscript is AGPL-3.0 (Artifex
+  dual-licence) and Tesseract Apache-2.0; their licence texts ship inside the bundle
+  (`doc/COPYING`, `doc/LICENSE`) and corresponding source must be available.
 - The Windows installer is **unsigned**: SmartScreen will call it an unknown
   publisher. Either buy a code-signing certificate or say plainly in the README what
   the warning means and publish the SHA-256 (the build already prints it).
@@ -715,11 +751,11 @@ git push --force --all origin    # filter-repo removes the remote on purpose
   licence, contributor terms (CLA or assignment) before accepting outside code, and
   PyMuPDF's AGPL terms for any hosted offering.
 
-**Files a public repository is expected to have** (all missing): `CONTRIBUTING.md`,
-`SECURITY.md` (how to report a vulnerability — Summit holds credentials and runs an
-agent with file-writing tools, so this one matters), `CHANGELOG.md`; optionally
-`CODE_OF_CONDUCT.md`. The README should open with what Summit is, its status, its
-licence, and that the official packs are separate and proprietary.
+**Files a public repository is expected to have**: `CONTRIBUTING.md` and `SECURITY.md`
+(how to report a vulnerability — Summit holds credentials and runs an agent with
+file-writing tools, so this one matters) are still missing; `CHANGELOG.md` was added
+with 1.0.1. Optionally `CODE_OF_CONDUCT.md`. The README should open with what Summit
+is, its status, its licence, and that the official packs are separate and proprietary.
 
 ## Open items / plan
 

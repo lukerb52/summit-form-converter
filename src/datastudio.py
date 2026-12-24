@@ -436,6 +436,7 @@ class SpreadsheetController(QObject):
         menu.addAction(self.actions["shortcuts"])
         menu.addSeparator()
         menu.addAction("About Summit Form Converter", self.show_about)
+        return menu
 
     def show_about(self):
         import appinfo

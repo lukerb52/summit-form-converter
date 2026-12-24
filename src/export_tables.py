@@ -5,6 +5,11 @@ user's choice is stored as ``{'order': [names], 'skip': [names]}`` (``None`` is 
 default). Tables the choice does not know yet — a packing list made afterwards, a
 rescan's new sheets — are ticked and take their Edit position; tables that no
 longer exist are ignored. The choice is saved with the project.
+
+Several tables are chosen at once the way a file manager does it: click one, then
+shift-click another for the run between them, or Ctrl-click to add one. Ticking any
+table in that selection ticks them all, so leaving ten of twelve tables out is two
+clicks rather than ten.
 """
 from __future__ import annotations
 
@@ -109,11 +114,17 @@ class ExportTablesPanel(QWidget):
         heading.addWidget(self.status, 1)
         layout.addLayout(heading)
         controls = QHBoxLayout()
-        hint = QLabel('Untick a table to leave it out. Drag tables, or use Move up and Move down, '
-                      'to change their order.')
+        hint = QLabel('Untick a table to leave it out. Shift-click (or Ctrl-click) to choose several '
+                      'and tick them together. Drag tables, or use Move up and Move down, to reorder.')
         hint.setObjectName('muted')
         hint.setWordWrap(True)
         controls.addWidget(hint, 1)
+        self.tick_button = QPushButton('Tick')
+        self.tick_button.setToolTip('Export every selected table')
+        self.tick_button.clicked.connect(lambda: self.set_selected(True))
+        self.untick_button = QPushButton('Untick')
+        self.untick_button.setToolTip('Leave every selected table out of the export')
+        self.untick_button.clicked.connect(lambda: self.set_selected(False))
         self.up_button = QPushButton('Move up')
         self.up_button.setToolTip('Export the selected table one place earlier (Alt+Up)')
         self.up_button.clicked.connect(lambda: self.move(-1))
@@ -123,13 +134,15 @@ class ExportTablesPanel(QWidget):
         self.reset_button = QPushButton('Reset')
         self.reset_button.setToolTip('Tick every table and export them in the order the Edit step lists them')
         self.reset_button.clicked.connect(self.reset)
-        for button in (self.up_button, self.down_button, self.reset_button):
+        for button in (self.tick_button, self.untick_button, self.up_button, self.down_button,
+                       self.reset_button):
             controls.addWidget(button)
         layout.addLayout(controls)
         self.list = QListWidget()
         self.list.setObjectName('exportTables')
         self.list.setAccessibleName('Tables to export')
-        self.list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        # Shift-click a range, Ctrl-click to add: ticking one of them ticks the lot.
+        self.list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.list.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         self.list.setDefaultDropAction(Qt.DropAction.MoveAction)
         self.list.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -140,6 +153,7 @@ class ExportTablesPanel(QWidget):
                        self.list.model().rowsRemoved):
             signal.connect(self._rows_moved)
         self.list.currentRowChanged.connect(lambda _row: self._update_controls())
+        self.list.itemSelectionChanged.connect(self._update_controls)
         layout.addWidget(self.list)
         for text, keys, step in (('Move table up', 'Alt+Up', -1), ('Move table down', 'Alt+Down', 1)):
             action = QAction(text, self)
@@ -181,6 +195,28 @@ class ExportTablesPanel(QWidget):
     def current_name(self):
         item = self.list.currentItem()
         return item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+
+    def selected_names(self):
+        """The tables the person has selected, in the order they are listed."""
+        chosen = {id(item) for item in self.list.selectedItems()}
+        return [self.list.item(row).data(Qt.ItemDataRole.UserRole)
+                for row in range(self.list.count()) if id(self.list.item(row)) in chosen]
+
+    def set_selected(self, included):
+        """Tick (or untick) every selected table \u2014 the Tick / Untick buttons."""
+        items = self.list.selectedItems() or []
+        state = Qt.CheckState.Checked if included else Qt.CheckState.Unchecked
+        changed = [item for item in items if item.checkState() != state]
+        if not changed:
+            return False
+        self._loading = True
+        try:
+            for item in changed:
+                item.setCheckState(state)
+        finally:
+            self._loading = False
+        self._edited()
+        return True
 
     def move(self, step):
         """Move the selected table ``step`` places (-1 earlier, 1 later)."""
@@ -239,8 +275,28 @@ class ExportTablesPanel(QWidget):
         self.list.setFixedHeight(rows * max(row_height, 1) + 2 * self.list.frameWidth() + 2)
 
     def _item_changed(self, _item):
-        if not self._loading:
-            self._edited()
+        if self._loading:
+            return
+        self._spread(_item)
+        self._edited()
+
+    def _spread(self, item):
+        """A tick inside a selection of several is meant for all of them.
+
+        Qt toggles only the box that was clicked, so the rest of the selection follows
+        it here. The guard keeps the changes this makes from coming back round.
+        """
+        selected = self.list.selectedItems()
+        if item not in selected or len(selected) < 2:
+            return
+        state = item.checkState()
+        self._loading = True
+        try:
+            for other in selected:
+                if other is not item and other.checkState() != state:
+                    other.setCheckState(state)
+        finally:
+            self._loading = False
 
     def _rows_moved(self, *_args):
         if not self._loading:
@@ -254,6 +310,9 @@ class ExportTablesPanel(QWidget):
         row, count = self.list.currentRow(), self.list.count()
         self.up_button.setEnabled(row > 0)
         self.down_button.setEnabled(0 <= row < count - 1)
+        selected = self.list.selectedItems()
+        self.tick_button.setEnabled(any(item.checkState() != Qt.CheckState.Checked for item in selected))
+        self.untick_button.setEnabled(any(item.checkState() == Qt.CheckState.Checked for item in selected))
         tables = self.tables()
         self.reset_button.setEnabled(choice_from(tables, self._edit_order) is not None)
         self.status.setText(summary(tables, self._edit_order))

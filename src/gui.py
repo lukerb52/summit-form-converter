@@ -376,6 +376,8 @@ QPushButton:hover { background: #293548; border-color: #475569; }
 QPushButton[primary="true"] { background: #0284c7; color: white; border: 0; }
 QPushButton[primary="true"]:hover { background: #0ea5e9; }
 QPushButton:disabled { color: #64748b; background: #172033; }
+QPushButton#reportButton { background: #0284c7; color: white; border: 0; border-radius: 6px; padding: 4px 12px; margin: 2px 8px 2px 4px; font-weight: 600; }
+QPushButton#reportButton:hover { background: #0ea5e9; }
 QFrame#card { background: #111827; border: 1px solid #263247; border-radius: 12px; }
 QFrame#notice { background: #0c2a3f; border: 1px solid #0284c7; border-radius: 12px; }
 QLabel#noticeTitle { color: #7dd3fc; font-size: 11pt; font-weight: 700; background: transparent; }
@@ -428,6 +430,8 @@ QPushButton:hover { background: #f1f5f9; border-color: #94a3b8; }
 QPushButton[primary="true"] { background: #0284c7; color: white; border: 0; }
 QPushButton[primary="true"]:hover { background: #0369a1; }
 QPushButton:disabled { color: #94a3b8; background: #e2e8f0; }
+QPushButton#reportButton { background: #0284c7; color: white; border: 0; border-radius: 6px; padding: 4px 12px; margin: 2px 8px 2px 4px; font-weight: 600; }
+QPushButton#reportButton:hover { background: #0369a1; }
 QFrame#card { background: #ffffff; border: 1px solid #dbe3ee; border-radius: 12px; }
 QFrame#notice { background: #f0f9ff; border: 1px solid #7dd3fc; border-radius: 12px; }
 QLabel#noticeTitle { color: #0369a1; font-size: 11pt; font-weight: 700; background: transparent; }
@@ -2703,7 +2707,29 @@ class MainWindow(QMainWindow):
         packs_menu.addAction("Extraction details…", self.show_extraction_details)
         packs_menu.addAction("Make Summit packing list…", self.make_packing_list).setStatusTip(
             'Make the Summit Forest Products packing list from any table of this document')
-        self.sheet.add_help_menu(self.menuBar())
+        help_menu = self.sheet.add_help_menu(self.menuBar())
+        if help_menu is not None:
+            report = help_menu.addAction('Report a problem or request a feature…', self.report_problem)
+            report.setStatusTip('Write what went wrong (or what you would like), see exactly what '
+                                'Summit would send, then choose GitHub or email')
+        self._add_report_button()
+
+    def _add_report_button(self):
+        """The Help menu item again, as a blue button at the right end of the menu bar.
+
+        Something going wrong is the one moment a person should not have to hunt
+        through menus, so the reporter sits in the top row of the window where a
+        help link is expected: right-hand side, away from File and Edit.
+        """
+        self.report_button = QPushButton('Report a problem')
+        self.report_button.setObjectName('reportButton')
+        self.report_button.setAccessibleName('Report a problem or request a feature')
+        self.report_button.setToolTip('Report a problem or request a feature: write what happened, '
+                                      'see exactly what Summit would send, then choose GitHub or email.')
+        self.report_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.report_button.clicked.connect(self.report_problem)
+        self.menuBar().setCornerWidget(self.report_button, Qt.Corner.TopRightCorner)
+        self.report_button.show()
 
     def _build_data_menu(self):
         """Excel's Data → Subtotal tools, kept in Edit → Subtotals (Summit has one Edit menu)."""
@@ -3422,6 +3448,15 @@ class MainWindow(QMainWindow):
     def _extraction_pack_names(self):
         return {f"{pack.id}@{pack.version}": pack.name for pack in getattr(self, '_available_packs', [])
                 if pack.manifest['type'] == 'extraction'}
+
+    def report_problem(self):
+        """Help → Report a problem or request a feature… (`bugreport`).
+
+        Summit sends nothing itself: the dialog shows every fact it would include, and
+        the person chooses a GitHub issue, their own email client, or the clipboard.
+        """
+        import bugreport
+        return bugreport.report(self, self)
 
     def manage_content_packs(self):
         pack_id, profile_id = self.pack_selector.currentData(), self.profile_selector.currentData()

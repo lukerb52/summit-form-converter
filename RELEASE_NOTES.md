@@ -63,7 +63,7 @@ OpenAI-compatible service.
 
 | File | For |
 |---|---|
-| `SummitFormConverter-1.0.0-setup.exe` | Windows 10/11 x64 (build 17763 or newer) |
+| `SummitFormConverter-1.0.0-setup.exe` | Windows 10/11 x64 (build 17763 or newer) — 228 MB, everything included |
 | `summit-form-converter-1.0.0-1-any.pkg.tar.zst` | Arch / Artix — `sudo pacman -U <file>` |
 | `SummitFormConverter-1.0.0-linux-x86_64-glibc2.44.tar.xz` | Other Linux, portable per-user install |
 | `summit_form_converter-1.0.0-py3-none-any.whl` | Run from source in your own venv |
@@ -81,11 +81,15 @@ AUR recipe — `INSTALL.md` has both. The portable archive is for everything els
 
 ## Before you start
 
-- **Scanned PDFs need OCR tools.** Install Tesseract (plus the language data you need)
-  and Ghostscript; on Arch that is `tesseract`, `tesseract-data-eng`, `ghostscript`.
-  Text PDFs and CSVs need nothing extra.
+- **Nothing to install first.** Python, the Qt libraries and the OCR toolchain
+  (Tesseract 5.5.6 with English and orientation data, Ghostscript 10.08.1) all travel
+  inside the download. Scanned PDFs work on a clean machine with no PATH changes, no
+  package manager and no administrator prompt.
 - Summit stores its settings per user; projects, exports and packs are your files, in
   folders you choose. Uninstalling leaves them alone.
+- Other languages: add the `.traineddata` file you need beside the bundled ones, or
+  point Summit at your own Tesseract in **Preferences → Dependencies and Python
+  runtime**.
 
 ## Known limitations
 
@@ -105,17 +109,20 @@ AUR recipe — `INSTALL.md` has both. The portable archive is for everything els
 ## Licence
 
 Summit Form Converter is free software under the **GPL-3.0-or-later** — see `LICENSE`
-and `NOTICE`. Official content packs are a separate, proprietary product and are not
-part of this release. "Summit" names are covered by `TRADEMARKS.md`; Claude, ChatGPT,
-OpenAI, Ollama and other names are the marks of their owners and are used only to say
-what Summit talks to.
+and `NOTICE`. The Windows build also carries Ghostscript (AGPL-3.0, Artifex) and
+Tesseract (Apache-2.0); their licence texts travel with it, in
+`_internal/ocr-tools/ghostscript/doc/COPYING` and `_internal/ocr-tools/tesseract/doc/LICENSE`.
+Official content packs are a separate, proprietary product and are not part of this
+release. “Summit” names are covered by `TRADEMARKS.md`; Claude, ChatGPT, OpenAI, Ollama
+and other names are the marks of their owners and are used only to say what Summit
+talks to.
 
 If you redistribute a build, keep the corresponding source as the GPL requires.
 
 ## Checksums
 
 ```
-d7ab1428b084bce93132345fc271f7dcff218b3cb3812fcc35fd8c5a0e708dfe  SummitFormConverter-1.0.0-setup.exe
+b66a06cb102216adf133c5933672c28d0962f6abcb907ec1e1eeea4450bc2efe  SummitFormConverter-1.0.0-setup.exe
 23b961f27ccccabe1cd9fddbc36f3d9bd65b3867df445cfcabc75bcbd2cd5c45  summit-form-converter-1.0.0-1-any.pkg.tar.zst
 44ae9fce6b6ae1f17a6fecd633b0624585980e710e861be7d42f5408ff663773  SummitFormConverter-1.0.0-linux-x86_64-glibc2.44.tar.xz
 329d8116fec44be95af64cec545b7c53b1fb113625daeb1b8bc905a4984e4388  summit_form_converter-1.0.0-py3-none-any.whl
