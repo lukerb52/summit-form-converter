@@ -553,8 +553,9 @@ The following is committed in `69d0a1e` ("work in progress"):
   and **Help → Report a problem or request a feature…** (`bugreport.py`,
   `MainWindow.report_problem`, `MainWindow._add_report_button` — the same reporter as a
   blue button in the menu bar's top-right corner, `datastudio.add_help_menu` now returns
-  its menu, `tests/test_bugreport.py`). `RELEASE_NOTES.md` still describes 1.0.0: rewrite
-  it, with fresh checksums, when 1.0.1 is built.
+  its menu, `tests/test_bugreport.py`). `RELEASE_NOTES.md` describes 1.0.1 and carries
+  the checksums of the Windows installer, the portable Linux archive, the wheel and the
+  source tarball; no Arch `.pkg.tar.zst` was built for 1.0.1.
 
 Content packs in `../sfp_content_packs/packs`: `turman-mercer` (invoice
 summaries), `turman-mercer-packing-list` (bundles + Bundle Tallies, v1.1.0),

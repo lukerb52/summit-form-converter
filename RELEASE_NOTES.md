@@ -1,10 +1,30 @@
-# Summit Form Converter 1.0.0
+# Summit Form Converter 1.0.1
 
 Turn supplier PDFs — including scans — into spreadsheets you can check against the
 printed page. Summit reads the document, lays the values out in tables, marks every
 cell that needs a second pair of eyes, and exports to Excel, PDF, CSV or JSON.
 
-This is the first public release.
+A small release on top of 1.0.0: nothing about the file format, the content pack API or
+the command line has changed, so a 1.0.0 project opens unchanged.
+
+## New in 1.0.1
+
+- **Choose several tables at once in the Export step.** Click a table, then
+  shift-click another for the whole run between them (Ctrl-click adds one), and ticking
+  any table in that selection ticks them all. Leaving ten of twelve tables out of an
+  export is now two clicks instead of ten. **Tick** and **Untick** do the same for
+  whatever is selected, and dragging still reorders.
+- **Report a problem or request a feature.** A blue button at the right end of the menu
+  bar, and **Help → Report a problem or request a feature…**. Write what went wrong (or
+  what you would like), read in full what Summit would send, then choose where it goes:
+  a new GitHub issue with the report already written, your own email client, or the
+  clipboard. A picture of the window is saved beside the report so you can attach it.
+  **Summit sends nothing by itself** — no network call, no telemetry. The report carries
+  its own facts (version, install kind, operating system, which OCR tools are present,
+  how many tables and open checks the document has); no cell value ever goes, the
+  document is named only while that box is ticked, and keys and sign-ins are never read.
+
+`CHANGELOG.md` keeps the running list.
 
 ## What it does
 
@@ -63,10 +83,10 @@ OpenAI-compatible service.
 
 | File | For |
 |---|---|
-| `SummitFormConverter-1.0.0-setup.exe` | Windows 10/11 x64 (build 17763 or newer) — 228 MB, everything included |
-| `summit-form-converter-1.0.0-1-any.pkg.tar.zst` | Arch / Artix — `sudo pacman -U <file>` |
-| `SummitFormConverter-1.0.0-linux-x86_64-glibc2.44.tar.xz` | Other Linux, portable per-user install |
-| `summit_form_converter-1.0.0-py3-none-any.whl` | Run from source in your own venv |
+| `SummitFormConverter-1.0.1-setup.exe` | Windows 10/11 x64 (build 17763 or newer) — 228 MB, everything included |
+| `SummitFormConverter-1.0.1-linux-x86_64-glibc2.44.tar.xz` | Linux, portable per-user install |
+| `summit_form_converter-1.0.1-py3-none-any.whl` | Run from source in your own venv |
+| `summit-form-converter-1.0.1.tar.gz` | Corresponding source (what the AUR recipe builds) |
 
 The Windows installer is **per-user by default** and needs no administrator rights;
 run it elevated if you want it for all users. It never takes over your default PDF
@@ -76,8 +96,8 @@ viewer — "Open with" entries are an optional tick box.
 unknown: choose *More info → Run anyway*, and check the SHA-256 below against the one
 printed by the build if you want certainty.
 
-Arch and Artix users: install the `.pkg.tar.zst` with `pacman -U`, or build from the
-AUR recipe — `INSTALL.md` has both. The portable archive is for everything else.
+Arch and Artix users: build from the source tarball with the recipe in
+`packaging/aur` (`INSTALL.md` has the steps), or use the portable archive.
 
 ## Before you start
 
@@ -96,8 +116,8 @@ AUR recipe — `INSTALL.md` has both. The portable archive is for everything els
 - The Windows installer in this release was frozen under Wine on Linux. It passes the
   bundled self-test, but validate it on real Windows before relying on it for work.
 - The portable Linux archive was built against **glibc 2.44**, so it needs a
-  distribution at least that new. On anything older, use the Arch package, the wheel,
-  or build the archive yourself on your oldest target (`sh build-linux`).
+  distribution at least that new. On anything older, build the archive yourself on your
+  oldest target (`sh build-linux`), or use the wheel.
 - Florence-2 (local AI text recognition) is **experimental**, off by default, and
   downloads its model only when you ask.
 - Very high scan resolutions (350 DPI and above) can make the table OCR engine emit an
@@ -122,10 +142,10 @@ If you redistribute a build, keep the corresponding source as the GPL requires.
 ## Checksums
 
 ```
-b66a06cb102216adf133c5933672c28d0962f6abcb907ec1e1eeea4450bc2efe  SummitFormConverter-1.0.0-setup.exe
-23b961f27ccccabe1cd9fddbc36f3d9bd65b3867df445cfcabc75bcbd2cd5c45  summit-form-converter-1.0.0-1-any.pkg.tar.zst
-44ae9fce6b6ae1f17a6fecd633b0624585980e710e861be7d42f5408ff663773  SummitFormConverter-1.0.0-linux-x86_64-glibc2.44.tar.xz
-329d8116fec44be95af64cec545b7c53b1fb113625daeb1b8bc905a4984e4388  summit_form_converter-1.0.0-py3-none-any.whl
+7990a700f47397a288072e11f526bf16af059011ac02d0a38d02e7c5aefb7340  SummitFormConverter-1.0.1-setup.exe
+5d1e50cfd818f0d555ff9b1db915f83def4444a796d9b6b52dc1db348617a93f  SummitFormConverter-1.0.1-linux-x86_64-glibc2.44.tar.xz
+4efe9b20a994903bda20827258b9e7fdea159ed1238872d453599fd7b403d0a3  summit_form_converter-1.0.1-py3-none-any.whl
+8c0c17dc7d0f8fb2d28c44039bfe3c3949bb7c36e192fabbc883fc605f6e5476  summit-form-converter-1.0.1.tar.gz
 ```
 
 Rebuild any of them yourself: `sh build-windows`, `sh build-linux`, or the Arch recipe
