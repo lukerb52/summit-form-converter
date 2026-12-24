@@ -138,6 +138,17 @@ class BuildCommandTests(unittest.TestCase):
                          "name='SummitFormConverter'", "'torch'", 'ocr-tools'):
             self.assertIn(expected, spec)
 
+    def test_every_module_in_src_is_packaged(self):
+        """A new module left out of `py-modules` is missing from the wheel and the
+        Arch package built from it, and only shows up when a person uses the feature
+        (1.0.1 shipped a wheel without `bugreport.py` exactly this way)."""
+        import tomllib
+        listed = tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))
+        listed = set(listed['tool']['setuptools']['py-modules'])
+        on_disk = {path.stem for path in (ROOT / 'src').glob('*.py')}
+        self.assertEqual(on_disk - listed, set(), 'add these to pyproject py-modules')
+        self.assertEqual(listed - on_disk, set(), 'these py-modules no longer exist')
+
 
 class BuildVenvTests(unittest.TestCase):
     """A build venv is kept and updated in place unless it has to be rebuilt."""
