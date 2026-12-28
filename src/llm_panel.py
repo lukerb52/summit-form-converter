@@ -18,14 +18,18 @@ sources, row types and formulas behave exactly as they do for a person.
 from __future__ import annotations
 
 from pathlib import Path
+import html
+import json
 import threading
+import time
 
 from PyQt6.QtCore import Qt, QObject, QThread, QTimer, QUrl, pyqtSignal
-from PyQt6.QtGui import QDesktopServices, QFontMetrics, QTextDocument
+from PyQt6.QtGui import QDesktopServices, QFontMetrics, QKeySequence, QShortcut, QTextDocument
 from PyQt6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
                              QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
                              QScrollArea, QSizePolicy, QSpinBox, QVBoxLayout, QWidget)
 
+import chat_motion
 import filetools
 import llm_agent
 import llm_providers as llm
@@ -206,6 +210,15 @@ def copy_text(text):
 # What the model writes is Markdown, so those bubbles render it; a person's own words,
 # a tool's summary and a note are shown exactly as they are.
 MARKDOWN_KINDS = ('assistant', 'summary')
+# The mark in each line's gutter, and its colour (chat_motion.COLORS).
+GLYPHS = {'user': ('prompt', 'user'), 'assistant': ('dot', 'text'), 'tool': ('check', 'ok'),
+          'error': ('cross', 'bad'), 'note': ('ring', 'muted'), 'proposal': ('diamond', 'warn'),
+          'file': ('check', 'ok'), 'summary': ('dot', 'ok')}
+# Lines, not boxes: one row each, with Copy at the end of it rather than under it.
+COMPACT_KINDS = ('tool', 'note')
+# The titles a line does not need to show, because its mark already says who it is.
+PLAIN_TITLES = {'user': 'You', 'assistant': 'Assistant'}
+CARET = ' \u258d'
 
 
 class Card(QFrame):
@@ -222,19 +235,36 @@ class Card(QFrame):
         self.setProperty('cardKind', kind)
         self.kind = kind
         self.text = '' if body is None else str(body)
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(12, 9, 12, 6)
-        outer.setSpacing(4)
-        self.box = QVBoxLayout()   # the bubble's content; a subclass adds to it
+        self.streaming = False
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        compact = kind in COMPACT_KINDS
+        outer = QHBoxLayout(self)
+        outer.setContentsMargins(*((2, 1, 4, 1) if compact or kind == 'assistant' else (8, 8, 12, 6)))
+        outer.setSpacing(6)
+        self.glyph = chat_motion.Glyph(*GLYPHS.get(kind, ('dot', 'muted')))
+        outer.addWidget(self.glyph, 0, Qt.AlignmentFlag.AlignTop)
+        column = QVBoxLayout()
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(2 if compact else 4)
+        outer.addLayout(column, 1)
+        self.box = QVBoxLayout()   # the line's content; a subclass adds to it
         self.box.setContentsMargins(0, 0, 0, 0)
         self.box.setSpacing(3)
-        outer.addLayout(self.box)
-        self.title = _label(title, 'cardWho', wrap=False) if title else None
+        column.addLayout(self.box)
+        self.title = _label(title, 'cardTool' if compact else 'cardWho', wrap=False) if title else None
+        self.detail = _label('', 'cardDetail', wrap=False)   # a tool's arguments, beside its name
+        self.detail.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.detail.hide()
+        self.head = QHBoxLayout()
+        self.head.setContentsMargins(0, 0, 0, 0)
+        self.head.setSpacing(6)
         if self.title is not None:
-            self.box.addWidget(self.title)
-        self.body = _label('')
+            if PLAIN_TITLES.get(kind) == title:
+                self.title.hide()   # kept for the transcript, shown by the mark instead
+            self.head.addWidget(self.title)
+        self.head.addWidget(self.detail, 1)
+        self.body = _label('', 'cardOut' if compact else '')
         self.body.setOpenExternalLinks(True)
-        self.box.addWidget(self.body)
         self.copy_button = self._action('Copy', 'Copy this message as plain text.', self.copy)
         self.markdown_button = self._action('Copy as Markdown',
                                             'Copy this message as Markdown, with its headings, lists '
@@ -244,8 +274,21 @@ class Card(QFrame):
         self.actions.setSpacing(0)
         self.actions.addWidget(self.copy_button)
         self.actions.addWidget(self.markdown_button)
-        self.actions.addStretch(1)
-        outer.addLayout(self.actions)
+        if compact and self.title is None:     # a note: its words, then Copy, on one row
+            self.head.addWidget(self.body, 1)
+            self.head.addLayout(self.actions)
+            self.box.addLayout(self.head)
+        elif compact:                          # a tool: name, arguments, Copy; what it did below
+            self.head.addLayout(self.actions)
+            self.box.addLayout(self.head)
+            self.box.addWidget(self.body)
+        else:
+            if self.title is not None and PLAIN_TITLES.get(kind) != title:
+                self.box.addLayout(self.head)
+            self.box.addWidget(self.body)
+            self.actions.addStretch(1)
+            column.addLayout(self.actions)
+        self._hover(False)
         self._show()
 
     def _action(self, text, hint, call):
@@ -256,6 +299,30 @@ class Card(QFrame):
         button.setCursor(Qt.CursorShape.PointingHandCursor)
         button.clicked.connect(lambda _checked=False: call())
         return button
+
+    # -- hovering: Copy is faint until the pointer is on the line ------------------------
+
+    def _hover(self, on):
+        for button in (self.copy_button, self.markdown_button):
+            button.setProperty('faint', not on)
+            button.style().unpolish(button)
+            button.style().polish(button)
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self._hover(True)
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self._hover(False)
+
+    def set_kind(self, kind):
+        """Become another kind of line (a running tool that failed is an error)."""
+        self.kind = kind
+        self.setProperty('cardKind', kind)
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.glyph.set(*GLYPHS.get(kind, ('dot', 'muted')))
 
     # -- what it shows -------------------------------------------------------------
 
@@ -274,19 +341,41 @@ class Card(QFrame):
 
     def _show(self, streaming=False):
         has_text = bool(self.text.strip())
+        if self.kind == 'assistant' and streaming != self.streaming:
+            self.glyph.set('pulse' if streaming else 'dot')   # the dot breathes while words arrive
+        self.streaming = streaming
         if has_text and not streaming and self.kind in MARKDOWN_KINDS:
             self.body.setTextFormat(Qt.TextFormat.RichText)
             self.body.setText(rich_text(self.text))
         else:
             self.body.setTextFormat(Qt.TextFormat.PlainText)
-            self.body.setText(self.text)
+            self.body.setText(self.text + (CARET if streaming else ''))
         self.body.setVisible(has_text)
         self.copy_button.setVisible(has_text)
         self.markdown_button.setVisible(has_text)
 
     def fit(self, width):
-        """Keep a person's bubble narrower than the pane, as a chat does."""
-        self.setMaximumWidth(int(width * 0.82) if self.kind == 'user' else 16_777_215)
+        """Keep a person's bubble narrower than the pane, as a chat does.
+
+        A right-aligned bubble gets its size hint, and a word-wrapped label's hint is a
+        guess one line tall, so a message that wrapped showed only its first line. The
+        body is given the text's own width (up to the bubble's) and the height its
+        lines need at that width.
+        """
+        if self.kind != 'user':
+            self.setMaximumWidth(16_777_215)
+            return
+        limit = int(width)
+        self.setMaximumWidth(16_777_215)
+        self.body.ensurePolished()
+        margins = self.layout().contentsMargins()
+        inner = max(40, limit - margins.left() - margins.right() - self.glyph.sizeHint().width()
+                    - self.layout().spacing())
+        metrics = self.body.fontMetrics()
+        natural = max((metrics.horizontalAdvance(line) for line in self.text.splitlines()), default=0) + 4
+        body_width = min(natural, inner)
+        self.body.setMinimumWidth(body_width)
+        self.body.setMinimumHeight(self.body.heightForWidth(body_width) if self.text.strip() else 0)
 
     # -- copying -------------------------------------------------------------------
 
@@ -422,6 +511,113 @@ class FileCard(Card):
         return str(self.path)
 
 
+def arguments_line(arguments):
+    """A tool's arguments on one line, as a terminal shows a call: ``sheet: Data, cell: C2``."""
+    if isinstance(arguments, str):
+        return ' '.join(arguments.split())
+    if not isinstance(arguments, dict):
+        return ''
+    parts = []
+    for key, value in arguments.items():
+        shown = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+        parts.append(f'{key}: {" ".join(str(shown).split())}')
+    return ', '.join(parts)
+
+
+class ToolCard(Card):
+    """One tool call, as a terminal agent shows it: a spinner beside its name and
+    arguments while it runs, then a tick (or a cross) and what it did."""
+
+    def __init__(self, name, arguments=None, parent=None):
+        super().__init__(name, '', 'tool', parent)
+        self.name = name
+        self.running = True
+        line = arguments_line(arguments)
+        self.detail.setText(line[:200] + ('…' if len(line) > 200 else ''))
+        self.detail.setToolTip(line[:2000])
+        self.detail.setVisible(bool(line))
+        self.glyph.set('spin', 'accent')
+
+    def finish(self, ok, summary='', proposed=False):
+        """The call came back."""
+        self.running = False
+        state = 'proposed' if proposed else '' if ok else 'failed'
+        self.title.setText(self.name + (f' · {state}' if state else ''))
+        self.set_kind('tool' if ok else 'error')
+        if proposed:
+            self.glyph.set('diamond', 'warn')
+        self.set_text(summary)
+        return self
+
+    def abandon(self):
+        """The run ended before this call was made."""
+        self.running = False
+        self.title.setText(f'{self.name} · not run')
+        self.glyph.set('ring', 'muted')
+
+
+def count(number):
+    """A token count as a terminal shows it: 812, 3.4k, 1.2M."""
+    number = int(number or 0)
+    if number < 1000:
+        return str(number)
+    if number < 1_000_000:
+        return f'{number / 1000:.1f}k'.replace('.0k', 'k')
+    return f'{number / 1_000_000:.1f}M'.replace('.0M', 'M')
+
+
+class Activity(QFrame):
+    """The line under the newest one while the model works: a spinner, what it is
+    doing with a light running along it, the time so far, the tokens, and Esc."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName('assistantActivity')
+        row = QHBoxLayout(self)
+        row.setContentsMargins(2, 4, 4, 2)
+        row.setSpacing(6)
+        self.glyph = chat_motion.Glyph('spin', 'accent')
+        self.verb = chat_motion.Shimmer('Thinking…')
+        self.meta = _label('', 'activityMeta', wrap=False)
+        self.meta.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        row.addWidget(self.glyph, 0, Qt.AlignmentFlag.AlignVCenter)
+        row.addWidget(self.verb, 0, Qt.AlignmentFlag.AlignVCenter)
+        row.addWidget(self.meta, 1)
+        self.started = None
+        self.tokens = 0
+        self.clock = QTimer(self)
+        self.clock.setInterval(500)
+        self.clock.timeout.connect(self._tick)
+        self.hide()
+
+    def start(self):
+        self.started = time.monotonic()
+        self.tokens = 0
+        self.say('Thinking')
+        self.show()
+        self.clock.start()
+        self._tick()
+
+    def say(self, verb):
+        self.verb.setText(f'{verb}…')
+
+    def add_tokens(self, number):
+        self.tokens += int(number or 0)
+        self._tick()
+
+    def stop(self):
+        self.clock.stop()
+        self.hide()
+
+    def _tick(self):
+        seconds = int(time.monotonic() - (self.started or time.monotonic()))
+        parts = [f'{seconds // 60}m {seconds % 60:02d}s' if seconds >= 60 else f'{seconds}s']
+        if self.tokens:
+            parts.append(f'{count(self.tokens)} tokens')
+        parts.append('Esc to stop')
+        self.meta.setText('(' + ' · '.join(parts) + ')')
+
+
 # -- the composer --------------------------------------------------------------------------
 
 class Composer(QPlainTextEdit):
@@ -449,6 +645,22 @@ class Composer(QPlainTextEdit):
             self.sent.emit()
             return
         super().keyPressEvent(event)
+
+    def focusInEvent(self, event):
+        super().focusInEvent(event)
+        self._light(True)
+
+    def focusOutEvent(self, event):
+        super().focusOutEvent(event)
+        self._light(False)
+
+    def _light(self, on):
+        """The frame around the box takes the accent while you type, as a prompt does."""
+        frame = self.parentWidget()
+        if frame is not None:
+            frame.setProperty('focused', bool(on))
+            frame.style().unpolish(frame)
+            frame.style().polish(frame)
 
     def fit(self):
         """One line to start with, more as the message grows, never past ``LINES``."""
@@ -482,6 +694,8 @@ class AssistantPanel(QWidget):
         self.thread = None
         self.cards = []
         self._streaming = None     # the card the model's words are going into
+        self._pending = []         # tool lines spinning until their call comes back
+        self._greeted = False      # the starters have come in once
         self._key = None           # a key the person typed this session (never saved here)
         self._build()
         self.refresh_chip()
@@ -497,7 +711,9 @@ class AssistantPanel(QWidget):
         self.chip = _label('', 'muted')
         self.chip.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         top = QHBoxLayout()
-        top.setSpacing(6)
+        top.setSpacing(4)
+        self.light = chat_motion.Glyph('dot', 'muted')   # ready, or breathing while it works
+        top.addWidget(self.light, 0, Qt.AlignmentFlag.AlignVCenter)
         top.addWidget(self.chip, 1)
         self.mode_box = QComboBox()
         for title, value in MODES:
@@ -538,9 +754,15 @@ class AssistantPanel(QWidget):
         actions.addWidget(self.settings_button)
         layout.addLayout(actions)
 
-        self.plan_label = _label('', 'muted')
-        self.plan_label.hide()
-        layout.addWidget(self.plan_label)
+        self.plan_box = QFrame()
+        self.plan_box.setObjectName('assistantPlan')
+        plan = QVBoxLayout(self.plan_box)
+        plan.setContentsMargins(10, 6, 10, 6)
+        self.plan_label = _label('', 'planText')
+        self.plan_label.setTextFormat(Qt.TextFormat.RichText)
+        plan.addWidget(self.plan_label)
+        self.plan_box.hide()
+        layout.addWidget(self.plan_box)
 
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -548,24 +770,32 @@ class AssistantPanel(QWidget):
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
         holder = QWidget()
         self.transcript = QVBoxLayout(holder)
-        self.transcript.setContentsMargins(0, 0, 0, 0)
-        self.transcript.setSpacing(8)
+        self.transcript.setContentsMargins(0, 0, 0, 4)
+        self.transcript.setSpacing(6)
         self.transcript.addWidget(self._build_empty())
+        self.activity = Activity()
+        self.transcript.addWidget(self.activity)
         self.transcript.addStretch(1)
         self.scroll.setWidget(holder)
+        self.follow = chat_motion.Follow(self.scroll.verticalScrollBar(), self)
         layout.addWidget(self.scroll, 1)
 
-        self.status = _label('', 'muted')
+        self.status = _label('', 'assistantStatus')
         layout.addWidget(self.status)
 
         box = QFrame()
         box.setObjectName('assistantComposer')
         inside = QVBoxLayout(box)
-        inside.setContentsMargins(10, 8, 8, 6)
+        inside.setContentsMargins(8, 8, 8, 6)
         inside.setSpacing(4)
+        line = QHBoxLayout()
+        line.setSpacing(4)
+        self.prompt_mark = chat_motion.Glyph('prompt', 'accent')
+        line.addWidget(self.prompt_mark, 0, Qt.AlignmentFlag.AlignTop)
         self.composer = Composer()
         self.composer.sent.connect(self.send)
-        inside.addWidget(self.composer)
+        line.addWidget(self.composer, 1)
+        inside.addLayout(line)
         buttons = QHBoxLayout()
         buttons.setSpacing(4)
         self.hint = _label('Enter sends · Shift+Enter for a new line', 'muted', wrap=False)
@@ -581,6 +811,9 @@ class AssistantPanel(QWidget):
         buttons.addWidget(self.send_button)
         inside.addLayout(buttons)
         layout.addWidget(box)
+        stop = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
+        stop.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        stop.activated.connect(lambda: self.running() and self.stop())
 
     def _build_empty(self):
         """What the pane shows before the first message: what to do, and a way to start."""
@@ -645,6 +878,7 @@ class AssistantPanel(QWidget):
         model = setting(self.settings, 'model')
         if preset is None or not model:
             self.chip.setText('No model yet — sign in or choose one in AI settings…')
+            self._light()
             self._show_empty()
             return
         where = llm.locality(setting(self.settings, 'base_url') or llm._default_base(preset))
@@ -654,7 +888,25 @@ class AssistantPanel(QWidget):
                           + (' · signed in' if signed and not llm.find_key(preset.id)[0] else ''))
         self.chip.setToolTip('Local: nothing leaves this computer. Cloud: the pages and tables of this '
                             'document go to the provider you agreed to.')
+        self._light()
         self._show_empty()
+
+    def _light(self, busy=None):
+        """The mark before the model's name: grey with no model, green when ready, breathing
+        while it works."""
+        if self.running() if busy is None else busy:
+            self.light.set('pulse', 'accent')
+        else:
+            self.light.set('dot', 'ok' if configured(self.settings) else 'muted')
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self._greeted and not self.empty.isHidden():
+            self._greeted = True   # the suggestions come in one after another, once
+            for index in range(self.starters.count()):
+                widget = self.starters.itemAt(index).widget()
+                if widget is not None and not widget.isHidden():
+                    chat_motion.fade_in(widget, 260, 70 * index)
 
     # -- the transcript --------------------------------------------------------------
 
@@ -668,27 +920,28 @@ class AssistantPanel(QWidget):
             card.fit(width)
 
     def add_card(self, card):
-        at = self.transcript.count() - 1
-        if card.kind == 'user':   # the person's words hug their bubble, on the right
-            self.transcript.insertWidget(at, card, 0, Qt.AlignmentFlag.AlignRight)
-        else:                     # the model's and the tools' fill the pane
-            self.transcript.insertWidget(at, card)
+        at = self.transcript.indexOf(self.activity)   # the working line stays the last one
+        self.transcript.insertWidget(at, card)
         self.cards.append(card)
         card.fit(max(220, self.scroll.viewport().width() - 4))
         self._show_empty()
-        self._to_bottom()
+        chat_motion.fade_in(card)
+        self._to_bottom(force=card.kind == 'user')
         return card
 
-    def _to_bottom(self):
-        """Show the newest bubble, now and again once the layout has settled."""
-        def end():
-            try:
-                bar = self.scroll.verticalScrollBar()
-            except RuntimeError:   # the pane is gone
-                return
-            bar.setValue(bar.maximum())
-        end()
-        QTimer.singleShot(0, end)
+    def _remove_card(self, card):
+        if card in self.cards:
+            self.cards.remove(card)
+        card.setParent(None)
+        card.deleteLater()
+
+    def _to_bottom(self, force=False):
+        """Glide to the newest line, unless the person scrolled up to read (``force``:
+        their own message always brings them back)."""
+        try:
+            self.follow.to_end(force=force)
+        except RuntimeError:   # the pane is gone
+            pass
 
     def note(self, text, kind='note'):
         return self.add_card(Card('', '' if text is None else str(text), kind))
@@ -700,8 +953,9 @@ class AssistantPanel(QWidget):
             card.deleteLater()
         self.cards.clear()
         self._streaming = None
+        self._pending = []
         self.agent = None
-        self.plan_label.hide()
+        self.plan_box.hide()
         self.status.setText('')
         self._show_empty()
 
@@ -777,12 +1031,12 @@ class AssistantPanel(QWidget):
     def stop(self):
         if self.agent is not None:
             self.agent.stop()
+            self.activity.say('Stopping')
             self.status.setText('Stopping…')
 
     def wait(self, seconds=120):
         """Wait for the run to end, keeping the window alive (tests and closing)."""
         from PyQt6.QtCore import QCoreApplication, QEventLoop
-        import time
         deadline = time.monotonic() + seconds
         while self.running() and time.monotonic() < deadline:
             QCoreApplication.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 20)
@@ -790,12 +1044,22 @@ class AssistantPanel(QWidget):
         return not self.running()
 
     def _working(self, busy):
-        self.send_button.setText('Send to the model' if busy else 'Send')
+        self.send_button.setToolTip('Your message reaches the model at its next step.' if busy else '')
+        self.hint.setText('Enter steers the run · Esc stops' if busy
+                          else 'Enter sends · Shift+Enter for a new line')
         self.stop_button.setEnabled(busy)
         self.settings_button.setEnabled(not busy)
         self.new_button.setEnabled(not busy)
+        if busy:
+            self.activity.start()
+        else:
+            self.activity.stop()
+            for card in self._pending:   # calls the run never made
+                card.abandon()
+            self._pending = []
+        self._light(busy)
         self._show_empty()
-        self.status.setText('Working…' if busy else self.status.text())
+        self.status.setText('' if busy else self.status.text())   # the working line says it now
 
     def _mode_chosen(self):
         save_setting(self.settings, 'mode', self.mode)
@@ -870,6 +1134,7 @@ class AssistantPanel(QWidget):
         if kind == 'text':
             if self._streaming is None:
                 self._streaming = self.add_card(Card('Assistant', '', 'assistant'))
+                self.activity.say('Writing')
             self._streaming.append(entry.get('text', ''))
             return
         if kind != 'assistant' and self._streaming is not None:
@@ -890,15 +1155,24 @@ class AssistantPanel(QWidget):
             elif entry.get('text'):
                 self.add_card(Card('Assistant', entry['text'], 'assistant'))
             self._streaming = None
+            for call in entry.get('tool_calls') or []:   # each spins until it comes back
+                self._pending.append(self.add_card(ToolCard(call.get('name', ''), call.get('arguments'))))
             self._show_status(entry)
-        elif kind == 'tool' and entry.get('file'):
-            self.add_card(FileCard(entry['name'], entry['file'], entry.get('summary', '')))
+        elif kind == 'tool':
+            card = next((item for item in self._pending if item.name == entry.get('name')), None)
+            if card is not None:
+                self._pending.remove(card)
+            if entry.get('file'):
+                if card is not None:
+                    self._remove_card(card)   # the file line says it, with Open and Show in folder
+                self.add_card(FileCard(entry['name'], entry['file'], entry.get('summary', '')))
+            else:
+                if card is None:
+                    card = self.add_card(ToolCard(entry.get('name', '')))
+                card.finish(entry.get('ok'), entry.get('summary', ''), bool(entry.get('proposed')))
+            self._say_next()
         elif kind == 'file' and entry.get('path'):
             self.add_card(FileCard(entry.get('tool', ''), entry['path'], entry.get('summary', '')))
-        elif kind == 'tool':
-            state = 'proposed' if entry.get('proposed') else '' if entry.get('ok') else 'failed: '
-            title = f'{entry["name"]}' + (f' · {state.strip(": ")}' if state else '')
-            self.add_card(Card(title, entry.get('summary', ''), 'tool' if entry.get('ok') else 'error'))
         elif kind == 'proposal':
             proposal = next((item for item in self.window.ai_proposals if item['id'] == entry.get('id')), None)
             if proposal is not None:
@@ -911,23 +1185,40 @@ class AssistantPanel(QWidget):
             self.note(f'Stopped: {entry.get("reason", "")}.', 'note')
         self._show_plan()
 
+    def _say_next(self):
+        """What the working line says: the tool that is running, or that the model thinks."""
+        running = [card.name for card in self._pending]
+        self.activity.say(f'Running {running[0]}' if running else 'Thinking')
+
     def _show_plan(self):
-        """The model's own checklist (update_plan), at the top of the panel."""
+        """The model's own checklist (update_plan), at the top of the panel, as a to-do list."""
         steps = (self.session.plan if self.session is not None else []) or []
         if not steps:
-            self.plan_label.hide()
+            self.plan_box.hide()
             return
-        marks = {'done': '✓', 'doing': '▶', 'todo': '·', 'skipped': '—'}
-        lines = [f'{marks.get(step.get("status"), "·")} {step.get("step", "")}' for step in steps]
-        self.plan_label.setText('Plan\n' + '\n'.join(lines))
-        self.plan_label.show()
+        tint = chat_motion.COLORS[chat_motion.dark(self)]
+        rows = []
+        for step in steps:
+            status, words = step.get('status'), html.escape(str(step.get('step', '')))
+            if status == 'done':
+                rows.append(f'<span style="color:{tint["ok"]}">✔</span>&nbsp; '
+                            f'<span style="color:{tint["muted"]}"><s>{words}</s></span>')
+            elif status == 'doing':
+                rows.append(f'<span style="color:{tint["accent"]}">◼</span>&nbsp; '
+                            f'<b style="color:{tint["accent"]}">{words}</b>')
+            elif status == 'skipped':
+                rows.append(f'<span style="color:{tint["muted"]}">—&nbsp; <s>{words}</s></span>')
+            else:
+                rows.append(f'<span style="color:{tint["muted"]}">☐</span>&nbsp; {words}')
+        done = sum(1 for step in steps if step.get('status') in ('done', 'skipped'))
+        self.plan_label.setText(f'<b>Plan</b> <span style="color:{tint["muted"]}">{done}/{len(steps)}</span>'
+                                '<br>' + '<br>'.join(rows))
+        self.plan_box.show()
 
     def _show_status(self, entry):
         usage = entry.get('usage') or {}
-        tokens = usage.get('input', 0) + usage.get('output', 0)
-        step = entry.get('step', 0)
-        self.status.setText(f'Step {step} · {tokens} token(s) this reply'
-                            + (f' · {entry["seconds"]} s' if entry.get('seconds') else ''))
+        self.activity.add_tokens(usage.get('input', 0) + usage.get('output', 0))
+        self._say_next()
 
     def _on_done(self, result, error):
         self._working(False)
@@ -945,7 +1236,9 @@ class AssistantPanel(QWidget):
     def _summary(self, result):
         """What the run did, what it wrote, and what still needs a person."""
         lines = []
-        if result.answer:
+        replies = [card for card in self.cards if card.kind == 'assistant']
+        shown = replies and replies[-1].text.strip() == (result.answer or '').strip()
+        if result.answer and not shown:   # the reply bubble above already says it
             lines.append(result.answer)
         if result.changes:
             lines.append(f'{len(result.changes)} change(s): '
@@ -959,7 +1252,7 @@ class AssistantPanel(QWidget):
             lines.append(f'{needs["marked_cells"]} cell(s) are marked ✓ for you to double-check.')
         if needs.get('totals_not_reconciled'):
             lines.append(f'{len(needs["totals_not_reconciled"])} total(s) do not reconcile.')
-        card = Card('Run summary', '\n'.join(lines) or 'Nothing changed.', 'summary')
+        card = Card('Run summary', '\n\n'.join(lines) or 'Nothing changed.', 'summary')
         if result.undo_run:
             undo = QPushButton('Undo run')
             undo.setToolTip('Put the document back to what it was before this run (one undo step).')
@@ -1128,6 +1421,8 @@ class AiSettingsDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         self._provider_chosen()
+        self._follow_sign_in()
+        self.sign_in_box.currentIndexChanged.connect(self._sign_in_picked)
 
     # -- building ----------------------------------------------------------------------
 
@@ -1302,6 +1597,37 @@ class AiSettingsDialog(QDialog):
             else '' if preset.needs_key else 'This provider needs no key.')
         self._show_sign_in()
 
+    def _usable(self, preset_id):
+        """Whether a provider can run as it stands: no key needed, a key, or a sign-in."""
+        preset = llm.PRESETS[preset_id]
+        return (not preset.needs_key or bool(self.key_edit.text().strip()) or bool(llm.find_key(preset_id)[0])
+                or bool(llm.signed_in(preset_id)))
+
+    def _follow_sign_in(self):
+        """A kept sign-in is used when nothing else has been set up.
+
+        Signing in chooses the provider, but a sign-in kept from an earlier session never
+        did, so the dialog stayed on Ollama (with no model) beside a ✓ Signed in to
+        Claude, and List models asked localhost:11434. A provider with a model chosen
+        and a way to run is left alone.
+        """
+        chosen = self.provider_box.currentData()
+        if chosen in llm.OAUTH:
+            self.sign_in_box.setCurrentIndex(self.sign_in_box.findData(chosen))
+        if self.model_box.currentText().strip() and self._usable(chosen):
+            return
+        for offers in llm.sign_ins():
+            if offers.preset != chosen and llm.signed_in(offers.preset):
+                self.sign_in_box.setCurrentIndex(self.sign_in_box.findData(offers.preset))
+                self._signed_in_with(offers)
+                return
+
+    def _sign_in_picked(self):
+        """Choosing a subscription that is already signed in means: use it."""
+        offers = self.sign_in_offers
+        if offers is not None and offers.works and llm.signed_in(offers.preset):
+            self._signed_in_with(offers)
+
     def _show_sign_in(self):
         """Who is signed in, where it is kept and how long is left — or what to do."""
         offers = self.sign_in_offers
@@ -1392,11 +1718,15 @@ class AiSettingsDialog(QDialog):
 
     def _signed_in_with(self, offers):
         """A sign-in chooses the provider, and a model to start with when there is none."""
+        switched = self.provider_box.currentData() != offers.preset
         index = self.provider_box.findData(offers.preset)
         if index >= 0:
             self.provider_box.setCurrentIndex(index)
-        if not self.model_box.currentText().strip():
+        if switched or not self.model_box.currentText().strip():
+            # Another provider's model name means nothing here.
+            self.model_box.clear()
             self.model_box.setCurrentText(FIRST_MODEL.get(offers.preset, ''))
+            self.result.setText('')
         self._show_sign_in()
 
     def _sign_out(self, offers=None):

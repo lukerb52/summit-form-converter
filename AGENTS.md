@@ -99,7 +99,8 @@ For a source run `appinfo.bundle_root()` is the checkout (not `src/`), so bundle
 | `automation_cli.py` | `convert`, `tool`, `tools`, `mcp`, `agent` commands; `main.py` dispatches them before any window (Windows: `summit-cli.exe`) |
 | `llm_providers.py` | Model providers on stdlib `urllib` alone: `openai`, `anthropic`, `ollama` adapters plus the `JsonText` wrapper for models without tool calls; 17 presets, keys (env/keychain/session), OAuth sign-in (`OAUTH`, `sign_ins`, `SignIn`, `access_token`) with its own store (session, OS keychain or `tokens_file()`), SSE streaming, retries, cancel, images, prompt caching, `test_connection`, `locality`, `CLOUD_SENDS` |
 | `llm_agent.py` | The agent loop: `Agent(session, provider, mode='autopilot'|'propose', pdf_view=…)`, the permission gate, proposals (`pending_proposals`/`apply_proposal`/`reject_proposal`), step/time/token limits, stop and steering, page attachment and context fitting, `needs_person` |
-| `llm_panel.py` | The Assistant pane: `AssistantPanel` (a chat window — bubbles with **Copy** / **Copy as Markdown**, rendered Markdown, Enter to send, **New chat**, **Copy chat**, mode switch, streaming, tool and proposal cards, file cards with **Open** / **Show in folder**, run summary with **Undo run**, steering, starter prompts, **Pop out** / **Dock**), `AssistantWindow` (the popped-out window), `Bridge` (the agent thread's window work marshalled to the GUI thread), `AiSettingsDialog` (sign-in drop-down first; key, provider, address and limits under **Advanced**), `SignInCodeDialog`/`ask_for_code` (the pasted code, link in a copyable box) and the `ai/…` settings helpers |
+| `llm_panel.py` | The Assistant pane: `AssistantPanel` (a chat window laid out like a terminal agent — a gutter mark per line, **Copy** / **Copy as Markdown**, rendered Markdown, Enter to send, **New chat**, **Copy chat**, mode switch, streaming, tool and proposal cards, file cards with **Open** / **Show in folder**, run summary with **Undo run**, steering, starter prompts, **Pop out** / **Dock**), `AssistantWindow` (the popped-out window), `Bridge` (the agent thread's window work marshalled to the GUI thread), `AiSettingsDialog` (sign-in drop-down first; key, provider, address and limits under **Advanced**), `SignInCodeDialog`/`ask_for_code` (the pasted code, link in a copyable box) and the `ai/…` settings helpers |
+| `chat_motion.py` | The chat's painted marks and motion: `Glyph` (gutter marks, spinner, pulse), `Shimmer` (the working verb), `fade_in`, `Follow` (glide to the end, let go on scroll-up), `enabled()` (off under automation or `SUMMIT_REDUCE_MOTION=1`) |
 
 ## Running and testing
 
@@ -438,13 +439,31 @@ the document header opens a right-hand pane (`llm_panel.AssistantPanel`, a fourt
 - The run happens on a worker thread (`RunThread`); every call that touches the window
   goes through `Bridge.in_window` (a queued signal plus an event the agent thread waits
   on), so Qt is only ever used from the GUI thread and extraction keeps the window alive.
-- The pane is a chat window, like the ones people already use: the person's bubbles hug
-  their text on the right, the model's and the tools' fill the pane on the left, and a
-  reply's Markdown is rendered (`rich_text`, Qt's own `QTextDocument.setMarkdown`) once
-  it is whole — while it streams, the plain text grows. Every bubble carries **Copy**
-  (plain text) and **Copy as Markdown** (what was written), the header carries **New
-  chat** and **Copy chat**, and the composer sends on Enter (Shift+Enter for a new line)
-  and grows to eight lines. `Card.text` is the message; `card.body` is only how it looks.
+- The pane reads like a terminal agent (xibe) in a window: one line per message, each
+  with a painted mark in a gutter on its left (`chat_motion.Glyph`: chevron for the
+  person, a dot for the model that pulses while words stream in, ✓ / ✗ / ◇ for a tool,
+  a ring for a note). The person's message is a tinted block with an accent bar, the
+  model's reply is flat text, and a reply's Markdown is rendered (`rich_text`, Qt's own
+  `QTextDocument.setMarkdown`) once it is whole; while it streams, the plain text grows
+  behind a caret. Each tool call is a compact `ToolCard`: it appears with a spinner when
+  the `assistant` event names the call (name plus `arguments_line`), and the matching
+  `tool` event turns it into ✓, ✗ (`error`) or ◇ (proposed) with its summary, so a
+  proposal card lands under its tool line. A write tool's line gives way to the
+  `FileCard`; a call the run never made reads `· not run`. While a run goes, the
+  `Activity` line sits under the newest line: spinner, a shimmering verb (`Thinking`,
+  `Writing`, `Running <tool>`, `Stopping`), the time, the tokens (`count`) and **Esc to
+  stop** (a panel-scoped Esc shortcut). The model's plan is a to-do box (✔ struck
+  through, ◼ doing, ☐ to do, n/total). Every line carries **Copy** (plain text) and
+  **Copy as Markdown**, faint until the pointer is on it (`faint` property). The header
+  carries **New chat** and **Copy chat** and a light before the model name (green ready,
+  pulsing while it works). The composer has a prompt chevron, lights its frame on focus,
+  sends on Enter (Shift+Enter for a new line) and grows to eight lines. `Card.text` is
+  the message; `card.body` is only how it looks.
+- Motion lives in `chat_motion.py`: lines fade in (`fade_in`, the opacity effect is
+  removed when done), the transcript glides to its end and stays there unless the
+  person scrolled up (`Follow`), the starters come in one after another the first time
+  the pane shows. Painted widgets tick only while they move. `SUMMIT_REDUCE_MOTION=1`
+  or automation (`prompter.active()`) turns all motion off.
 - A file the assistant writes (the `export` and `save_project` tools, and the copy saved
   before replacing an unsaved document) shows as a green `FileCard` (`cardKind="file"`,
   title `Exported · name` / `Saved project · name`) with **Open** (`filetools.open_file`),

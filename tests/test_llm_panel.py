@@ -191,7 +191,7 @@ class AutopilotTests(PanelTestCase):
         self.assertEqual(self.titles(), ['You', 'read_sheet', 'edit_cells', 'Assistant', 'Run summary'])
         self.assertEqual(self.cards()[0][2], 'Fix the board feet in C2.')
         self.assertEqual(self.cards()[3][2], 'Set C2 to 101; it is marked for you to check.')
-        self.assertIn('Set C2 to 101', self.cards()[4][2])
+        self.assertNotIn('Set C2 to 101', self.cards()[4][2], 'the answer is not shown twice')
         self.assertIn('1 cell(s) are marked ✓', self.cards()[4][2])
         self.assertIn('1 change(s)', self.cards()[4][2])
         # Each tool's result went back to the model before it was asked again.
@@ -257,8 +257,8 @@ class ProposeTests(PanelTestCase):
 
     def test_an_edit_becomes_a_proposal_card_and_changes_nothing(self):
         card, provider = self.propose_an_edit()
-        self.assertEqual(self.kinds(), ['user', 'proposal', 'tool', 'assistant', 'summary'])
-        self.assertEqual(self.titles()[1:3], ['Proposal p1 · edit_cells', 'edit_cells · proposed'])
+        self.assertEqual(self.kinds(), ['user', 'tool', 'proposal', 'assistant', 'summary'])
+        self.assertEqual(self.titles()[1:3], ['edit_cells · proposed', 'Proposal p1 · edit_cells'])
         self.assertIn('C2: 100 → 101', labels(card))
         self.assertIn('Reason: page 1 reads 101', labels(card))
         self.assertIn('1 proposal(s) above, waiting for you.', self.cards()[4][2])
@@ -322,7 +322,7 @@ class StreamingTests(PanelTestCase):
 
         assistant = [body for kind, _title, body in self.cards() if kind == 'assistant']
         self.assertEqual(assistant, [answer], 'every piece went into one card')
-        self.assertIn(answer, self.cards()[-1][2])
+        self.assertNotIn(answer, self.cards()[-1][2], 'the summary does not repeat the answer')
 
     def test_a_message_sent_while_the_run_is_going_reaches_the_model(self):
         started, go = threading.Event(), threading.Event()
@@ -349,7 +349,7 @@ class StreamingTests(PanelTestCase):
         self.assertIn('Message from the person: Also check C4.',
                       json.dumps(provider.requests[1]['messages'], ensure_ascii=False))
         self.assertEqual(self.titles()[-1], 'Run summary')
-        self.assertIn('I checked C4 too.', self.cards()[-1][2])
+        self.assertEqual(self.cards()[-2][2], 'I checked C4 too.')
 
     def test_stop_ends_a_long_run(self):
         def wait_until_stopped(_request):
@@ -369,6 +369,81 @@ class StreamingTests(PanelTestCase):
         self.assertIn('stopped', self.panel.status.text())
         self.assertIn('Stopped: stopped.', [body for _kind, _title, body in self.cards()])
         self.assertFalse(self.panel.stop_button.isEnabled())
+
+
+class TerminalLookTests(PanelTestCase):
+    """The transcript as a terminal agent shows it: a line per call that spins while it
+    runs, a working line with the time and tokens, and motion that cleans up after itself."""
+
+    def tearDown(self):
+        self.panel._working(False)
+        self.panel.clear()
+        super().tearDown()
+
+    def test_a_tool_line_spins_while_its_call_runs_then_says_what_it_did(self):
+        panel = self.panel
+        panel._working(True)
+        self.assertFalse(panel.activity.isHidden(), 'the working line is up')
+        panel._on_event({'type': 'assistant', 'step': 1, 'text': '', 'usage': {'input': 1200, 'output': 30},
+                         'tool_calls': [{'name': 'read_sheet', 'arguments': {'sheet': 'Data'}}]})
+        card = panel.cards[-1]
+        self.assertIsInstance(card, llm_panel.ToolCard)
+        self.assertEqual((card.running, card.glyph.shape), (True, 'spin'))
+        self.assertEqual(card.detail.text(), 'sheet: Data')
+        self.assertEqual(panel.activity.verb.text(), 'Running read_sheet…')
+        self.assertIn('1.2k tokens', panel.activity.meta.text())
+        self.assertIn('Esc to stop', panel.activity.meta.text())
+
+        panel._on_event({'type': 'tool', 'step': 1, 'name': 'read_sheet', 'ok': True, 'summary': '3 rows.'})
+        self.assertIs(panel.cards[-1], card, 'the same line, not a new one')
+        self.assertEqual((card.running, card.glyph.shape, card.text), (False, 'check', '3 rows.'))
+        self.assertEqual(panel.activity.verb.text(), 'Thinking…')
+
+        panel._on_event({'type': 'assistant', 'step': 2, 'text': '', 'usage': {},
+                         'tool_calls': [{'name': 'export', 'arguments': {}}, {'name': 'save_project'}]})
+        panel._on_event({'type': 'tool', 'step': 2, 'name': 'export', 'ok': False, 'summary': 'No.'})
+        failed, never = panel.cards[-2:]
+        self.assertEqual((failed.kind, failed.title.text(), failed.glyph.shape), ('error', 'export · failed', 'cross'))
+        panel._working(False)
+        self.assertTrue(panel.activity.isHidden())
+        self.assertEqual((never.title.text(), never.glyph.shape), ('save_project · not run', 'ring'))
+
+    def test_the_models_plan_shows_as_a_checklist(self):
+        # It crashed the app once: the panel's ``window`` attribute hid QWidget.window().
+        from types import SimpleNamespace
+        held = self.panel.session
+        self.addCleanup(setattr, self.panel, 'session', held)
+        self.panel.session = SimpleNamespace(plan=[{'step': 'Read the <table>', 'status': 'done'},
+                                                   {'step': 'Fix B9', 'status': 'doing'},
+                                                   {'step': 'Export', 'status': 'todo'}])
+        self.panel._on_event({'type': 'mode', 'mode': 'autopilot'})
+        self.assertFalse(self.panel.plan_box.isHidden())
+        text = self.panel.plan_label.text()
+        self.assertIn('1/3', text)
+        self.assertIn('<s>Read the &lt;table&gt;</s>', text, 'done is struck through, and escaped')
+        self.assertIn('Fix B9', text)
+
+    def test_esc_stops_a_run(self):
+        from PyQt6.QtGui import QShortcut
+        shortcut = next(item for item in self.panel.findChildren(QShortcut)
+                        if item.key().toString() == 'Esc')
+        with patch.object(self.panel, 'running', lambda: True), patch.object(self.panel, 'stop') as stop:
+            shortcut.activated.emit()
+        stop.assert_called_once()
+
+    def test_token_counts_read_as_a_terminal_writes_them(self):
+        self.assertEqual([llm_panel.count(n) for n in (812, 3400, 1000, 701_548, 1_000_000, 1_250_000)],
+                         ['812', '3.4k', '1k', '701.5k', '1M', '1.2M'])
+
+    def test_a_fade_takes_its_effect_off_when_it_is_done(self):
+        import chat_motion
+        card = self.panel.note('Hello.')
+        if chat_motion.enabled():
+            self.assertIsNotNone(card.graphicsEffect(), 'the line fades in')
+        self.assertTrue(self.pump_until(lambda: card.graphicsEffect() is None, 5))
+        with patch.dict(os.environ, {'SUMMIT_REDUCE_MOTION': '1'}):
+            self.assertIsNone(chat_motion.fade_in(card))
+            self.assertIsNone(card.graphicsEffect(), 'reduced motion: nothing moves')
 
 
 class GateTests(PanelTestCase):
@@ -688,6 +763,21 @@ class ChatTests(PanelTestCase):
         card.copy_markdown()
         self.assertEqual(QApplication.clipboard().text(), 'Check *every* bundle_1 total.')
 
+    def test_a_message_that_wraps_is_shown_whole(self):
+        # The bubble was one line tall, so "complete the document and export" showed
+        # only "complete the document and".
+        self.window.show()
+        self.addCleanup(self.window.hide)
+        self.scripted(['Done.'])
+        self.ask('complete the document and export it as a packing list pdf and an xlsx, then tell '
+                 'me which totals still do not reconcile and which cells you could not read')
+        card = self.card_of('user')
+        for width in (220, 600):
+            card.fit(width)
+            self.app.processEvents()
+            self.assertGreaterEqual(card.body.height(), card.body.heightForWidth(card.body.width()), width)
+            self.assertGreater(card.body.height(), card.body.fontMetrics().height() * 1.5, 'it wrapped')
+
     def test_every_bubble_offers_copy_and_copy_as_markdown(self):
         self.scripted([call('read_sheet'), 'Nothing to change.'])
         self.ask('Look at the table.')
@@ -928,6 +1018,36 @@ class SignInFirstTests(unittest.TestCase):
         self.assertEqual(dialog.sign_in_note.text(), llm.OAUTH['openai'].note)
         dialog.provider_box.setCurrentIndex(dialog.provider_box.findData('openai'))
         self.assertNotIn('API key for OpenAI', dialog.advanced_note.text())
+
+    def keep_claude(self):
+        llm.store_tokens('anthropic', {'access_token': 'kept-token-123456', 'account': 'luke@example.com'})
+        self.addCleanup(llm.forget_tokens, 'anthropic')
+
+    def test_a_sign_in_kept_from_before_is_used_when_nothing_else_is_set_up(self):
+        # Ollama with no model beside a ✓ Signed in to Claude: List models asked
+        # localhost:11434 instead of Claude.
+        self.keep_claude()
+        save_setting(self.settings, 'provider', 'ollama')
+        dialog = self.dialog()
+        self.assertEqual(dialog.provider_box.currentData(), 'anthropic')
+        self.assertEqual(dialog.model_box.currentText(), llm_panel.FIRST_MODEL['anthropic'])
+        self.assertEqual(dialog._provider().preset.id, 'anthropic')
+        self.assertIs(dialog._provider().signed_in, True)
+
+    def test_a_provider_already_set_up_is_left_alone_until_a_sign_in_is_picked(self):
+        self.keep_claude()
+        save_setting(self.settings, 'provider', 'ollama')
+        save_setting(self.settings, 'model', 'llama3.2')
+        dialog = self.dialog()
+        self.assertEqual((dialog.provider_box.currentData(), dialog.model_box.currentText()),
+                         ('ollama', 'llama3.2'))
+
+        dialog.sign_in_box.setCurrentIndex(dialog.sign_in_box.findData('openai'))
+        self.assertEqual(dialog.provider_box.currentData(), 'ollama', 'nobody is signed in to ChatGPT')
+        dialog.sign_in_box.setCurrentIndex(dialog.sign_in_box.findData('anthropic'))
+        self.assertEqual(dialog.provider_box.currentData(), 'anthropic')
+        self.assertEqual(dialog.model_box.currentText(), llm_panel.FIRST_MODEL['anthropic'],
+                         "Ollama's model name means nothing to Claude")
 
     def test_a_sign_in_that_is_kept_shows_who_and_where(self):
         signed = {'provider': 'anthropic', 'where': 'the system keychain', 'account': 'april',

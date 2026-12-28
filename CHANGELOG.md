@@ -31,6 +31,12 @@ file format, no pack API and no command line.
   service the way the Codex CLI does, so use counts against your plan's Codex limits.
 - **Exported files show in the Assistant chat**, with **Open**, **Show in folder** and
   **Copy path**, and the Assistant can **Pop out** into a window of its own.
+- **The Assistant chat reads like a terminal agent.** Each tool call is one line that
+  spins while it runs and turns into a tick or a cross; a working line shows what the
+  model is doing, the time and the tokens, and **Esc** stops it. The model's plan is a
+  to-do list. Lines fade in and the chat follows the newest one unless you scroll up
+  (`SUMMIT_REDUCE_MOTION=1` turns motion off). The run summary no longer repeats the
+  answer above it.
 
 ## [1.0.0] — 2026-12-22
 

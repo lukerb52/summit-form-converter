@@ -389,19 +389,27 @@ QHeaderView::section { background: #1e293b; color: #cbd5e1; padding: 8px; border
 QLineEdit, QTextEdit, QTextBrowser { background: #0f172a; color: #e5e7eb; border: 1px solid #334155; border-radius: 8px; padding: 8px; selection-background-color: #0369a1; }
 QStatusBar { background: #111827; color: #94a3b8; border-top: 1px solid #263247; }
 QScrollArea#assistantTranscript, QScrollArea#assistantTranscript > QWidget > QWidget { background: transparent; border: 0; }
-QFrame#assistantCard { background: #111827; border: 1px solid #263247; border-radius: 14px; }
-QFrame#assistantCard QLabel, QFrame#assistantComposer QLabel, QWidget#assistantEmpty QLabel { background: transparent; }
-QFrame#assistantCard[cardKind="user"] { background: #0c3b5e; border-color: #0369a1; }
-QFrame#assistantCard[cardKind="tool"] { background: #0f172a; }
-QFrame#assistantCard[cardKind="note"] { background: transparent; border: 0; }
-QFrame#assistantCard[cardKind="error"] { background: #2a1114; border-color: #b91c1c; }
+QFrame#assistantCard { background: #111827; border: 1px solid #263247; border-radius: 12px; }
+QFrame#assistantCard QLabel, QFrame#assistantComposer QLabel, QWidget#assistantEmpty QLabel, QFrame#assistantPlan QLabel, QFrame#assistantActivity QLabel { background: transparent; }
+QFrame#assistantCard[cardKind="user"] { background: #0f1f33; border: 0; border-left: 2px solid #38bdf8; border-radius: 4px; }
+QFrame#assistantCard[cardKind="assistant"], QFrame#assistantCard[cardKind="tool"], QFrame#assistantCard[cardKind="note"] { background: transparent; border: 0; }
+QFrame#assistantCard[cardKind="error"] { background: #2a1114; border-color: #7f1d1d; }
 QFrame#assistantCard[cardKind="proposal"] { background: #0c2a3f; border-color: #0284c7; }
-QFrame#assistantCard[cardKind="summary"] { background: #101c33; border-color: #334155; }
+QFrame#assistantCard[cardKind="summary"] { background: #0b1b17; border: 0; border-left: 2px solid #34d399; border-radius: 4px; }
 QFrame#assistantCard[cardKind="file"] { background: #0b2a24; border-color: #059669; }
+QFrame#assistantActivity, QFrame#assistantActivity > QWidget { background: transparent; border: 0; }
+QFrame#assistantPlan { background: #0f172a; border: 1px solid #263247; border-radius: 10px; }
 QLabel#cardWho { color: #7dd3fc; font-weight: 700; }
-QPushButton#cardAction { background: transparent; border: 0; color: #64748b; border-radius: 6px; padding: 2px 6px; font-weight: 500; }
+QLabel#cardTool { color: #e5e7eb; font-family: 'Cascadia Mono', 'Consolas', 'DejaVu Sans Mono', monospace; font-weight: 700; }
+QLabel#cardDetail { color: #64748b; font-family: 'Cascadia Mono', 'Consolas', 'DejaVu Sans Mono', monospace; }
+QLabel#cardOut { color: #94a3b8; }
+QLabel#activityMeta, QLabel#assistantStatus { color: #64748b; font-family: 'Cascadia Mono', 'Consolas', 'DejaVu Sans Mono', monospace; font-size: 9pt; }
+QWidget#chatShimmer { font-weight: 600; }
+QPushButton#cardAction { background: transparent; border: 0; color: #64748b; border-radius: 6px; padding: 1px 6px; min-height: 0px; font-weight: 500; }
+QPushButton#cardAction[faint="true"] { color: #2b3a52; }
 QPushButton#cardAction:hover { background: #1e293b; color: #e5e7eb; }
-QFrame#assistantComposer { background: #0f172a; border: 1px solid #334155; border-radius: 14px; }
+QFrame#assistantComposer { background: #0f172a; border: 1px solid #334155; border-radius: 12px; }
+QFrame#assistantComposer[focused="true"] { border-color: #38bdf8; }
 QPlainTextEdit#assistantComposerText { background: transparent; border: 0; color: #e5e7eb; selection-background-color: #0369a1; }
 QPushButton#assistantStarter { background: transparent; border: 1px solid #263247; border-radius: 12px; padding: 8px 12px; color: #cbd5e1; font-weight: 500; text-align: left; }
 QPushButton#assistantStarter:hover { background: #111827; border-color: #38bdf8; }
@@ -446,19 +454,27 @@ QMenuBar, QMenu { background: #ffffff; color: #172033; }
 QMenuBar::item:selected, QMenu::item:selected { background: #e0f2fe; }
 QStatusBar { background: #ffffff; color: #64748b; border-top: 1px solid #dbe3ee; }
 QScrollArea#assistantTranscript, QScrollArea#assistantTranscript > QWidget > QWidget { background: transparent; border: 0; }
-QFrame#assistantCard { background: #ffffff; border: 1px solid #dbe3ee; border-radius: 14px; }
-QFrame#assistantCard QLabel, QFrame#assistantComposer QLabel, QWidget#assistantEmpty QLabel { background: transparent; }
-QFrame#assistantCard[cardKind="user"] { background: #e0f2fe; border-color: #7dd3fc; }
-QFrame#assistantCard[cardKind="tool"] { background: #f8fafc; }
-QFrame#assistantCard[cardKind="note"] { background: transparent; border: 0; }
+QFrame#assistantCard { background: #ffffff; border: 1px solid #dbe3ee; border-radius: 12px; }
+QFrame#assistantCard QLabel, QFrame#assistantComposer QLabel, QWidget#assistantEmpty QLabel, QFrame#assistantPlan QLabel, QFrame#assistantActivity QLabel { background: transparent; }
+QFrame#assistantCard[cardKind="user"] { background: #eef6fd; border: 0; border-left: 2px solid #0284c7; border-radius: 4px; }
+QFrame#assistantCard[cardKind="assistant"], QFrame#assistantCard[cardKind="tool"], QFrame#assistantCard[cardKind="note"] { background: transparent; border: 0; }
 QFrame#assistantCard[cardKind="error"] { background: #fef2f2; border-color: #fca5a5; }
 QFrame#assistantCard[cardKind="proposal"] { background: #f0f9ff; border-color: #7dd3fc; }
-QFrame#assistantCard[cardKind="summary"] { background: #f8fafc; border-color: #cbd5e1; }
+QFrame#assistantCard[cardKind="summary"] { background: #f0fdf7; border: 0; border-left: 2px solid #059669; border-radius: 4px; }
 QFrame#assistantCard[cardKind="file"] { background: #ecfdf5; border-color: #6ee7b7; }
+QFrame#assistantActivity, QFrame#assistantActivity > QWidget { background: transparent; border: 0; }
+QFrame#assistantPlan { background: #ffffff; border: 1px solid #dbe3ee; border-radius: 10px; }
 QLabel#cardWho { color: #0369a1; font-weight: 700; }
-QPushButton#cardAction { background: transparent; border: 0; color: #94a3b8; border-radius: 6px; padding: 2px 6px; font-weight: 500; }
+QLabel#cardTool { color: #172033; font-family: 'Cascadia Mono', 'Consolas', 'DejaVu Sans Mono', monospace; font-weight: 700; }
+QLabel#cardDetail { color: #94a3b8; font-family: 'Cascadia Mono', 'Consolas', 'DejaVu Sans Mono', monospace; }
+QLabel#cardOut { color: #526174; }
+QLabel#activityMeta, QLabel#assistantStatus { color: #94a3b8; font-family: 'Cascadia Mono', 'Consolas', 'DejaVu Sans Mono', monospace; font-size: 9pt; }
+QWidget#chatShimmer { font-weight: 600; }
+QPushButton#cardAction { background: transparent; border: 0; color: #94a3b8; border-radius: 6px; padding: 1px 6px; min-height: 0px; font-weight: 500; }
+QPushButton#cardAction[faint="true"] { color: #d5dde8; }
 QPushButton#cardAction:hover { background: #e2e8f0; color: #172033; }
-QFrame#assistantComposer { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 14px; }
+QFrame#assistantComposer { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 12px; }
+QFrame#assistantComposer[focused="true"] { border-color: #0284c7; }
 QPlainTextEdit#assistantComposerText { background: transparent; border: 0; color: #172033; selection-background-color: #bae6fd; selection-color: #0f172a; }
 QPushButton#assistantStarter { background: transparent; border: 1px solid #dbe3ee; border-radius: 12px; padding: 8px 12px; color: #334155; font-weight: 500; text-align: left; }
 QPushButton#assistantStarter:hover { background: #ffffff; border-color: #0284c7; }
