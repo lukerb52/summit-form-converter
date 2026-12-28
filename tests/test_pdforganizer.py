@@ -101,6 +101,17 @@ class OrganizerTests(unittest.TestCase):
         self.w._undo()
         self.assertTrue(self.w.confirm_discard())
 
+    def test_clear_drops_the_staged_pdf(self):
+        self.w._rotate()
+        self.w._restage()
+        self.w.clear()
+        self.w._restage()
+        self.assertEqual(self.w.staged_path(), '')
+        self.assertEqual(self.w.pages.count(), 0)
+        self.assertEqual(self.w.document.pageCount(), 0)
+        self.assertFalse(self.w.has_unsaved_edits())
+        self.assertFalse(self.w._history)
+
     def test_continue_never_demands_a_save_location(self):
         self.w.select(0)
         self.w._remove()            # the reported case: drop the first page

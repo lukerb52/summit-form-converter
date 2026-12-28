@@ -129,6 +129,7 @@ cells against the PDF and export Excel."*
 |---|---|
 | `summit_status`, `read_sheet`, `find_cells` | What is open, and the tables' cells, row types and formulas |
 | `view_pages`, `view_region` | Pages as images with their text, and zoomed views (up to 400 DPI) of a cell's spot on the page |
+| `view_example` | An example of the result wanted (a PDF's pages, or a workbook's or CSV's tables), for the layout to aim for |
 | `list_checks`, `cell_evidence`, `reread_cells` | Cells marked ✓ to double-check and why, where a cell was read, and a fresh OCR reading |
 | `open_document`, `arrange_pages`, `extract`, `list_packs` | Open a PDF, CSV or project, fix page order and rotation, extract with a content pack |
 | `wait_for_job`, `cancel_job` | Follow or stop an extraction that takes longer than one call |

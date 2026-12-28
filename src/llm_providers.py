@@ -86,6 +86,7 @@ IMAGE_LEFT_OUT = '[An image was left out: this model does not take images.]'
 CLOUD_SENDS = ('images and text of the pages Summit reads (never the PDF file itself)',
                'the tables, sheet names and review notes',
                'pack names and why a pack matched or not',
+               'the example you give a guided conversion (its pages, text or tables)',
                'your task and your messages')
 
 

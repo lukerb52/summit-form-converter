@@ -661,6 +661,19 @@ It never clears a ✓ mark, never guesses a value it cannot read, and cannot run
 programs or read files outside its output folder and the document's own.
 **Preferences → Assistant after extraction** can run it as soon as a document is read.
 
+**Guided conversion: make a PDF look like an example.** If you already have the result
+you want (a PDF, an Excel workbook or a CSV made by hand or by another program), choose
+**File → Guided conversion…**, **Convert like an example…** on the Import step, or
+**Guided…** in the Assistant. Give it the PDF to convert and the example, and add a few
+words if you like. The assistant then works through Summit's own steps in order:
+Import, Organize PDF, Scan options, Edit and Export. The window moves to each step as
+the assistant reaches it, so you see the pack it picks, the tables it extracts and the
+changes it makes. A bar at the top of the Assistant shows the five steps and which one
+it is on; click a step to look at it. With **Stop before each step** on (the default), it
+waits before leaving each step until you press **Continue** (or **Don't stop again**).
+The example only shows the layout: every value comes from your PDF, and the example
+file is never changed. With a cloud model, the example's pages go to the provider too.
+
 **Signing in is the normal way to set it up.** **Preferences → AI assistant…** opens
 with a sign-in box: pick the provider from the drop-down (today **Claude Pro or Max**;
 providers Summit cannot drive yet say so) and press **Sign in**. Your browser opens,

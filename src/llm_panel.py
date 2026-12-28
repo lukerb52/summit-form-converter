@@ -31,10 +31,12 @@ from PyQt6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialo
 
 import chat_motion
 import filetools
+import guided
 import llm_agent
 import llm_providers as llm
 import prompter
 from automation_session import GuiSession
+from workspace_widgets import TickBox
 
 MODES = (('Ask before changes', 'propose'), ('Autopilot', 'autopilot'))
 VIEWS = (('Every page as an image with its text', 'whole'),
@@ -213,7 +215,7 @@ MARKDOWN_KINDS = ('assistant', 'summary')
 # The mark in each line's gutter, and its colour (chat_motion.COLORS).
 GLYPHS = {'user': ('prompt', 'user'), 'assistant': ('dot', 'text'), 'tool': ('check', 'ok'),
           'error': ('cross', 'bad'), 'note': ('ring', 'muted'), 'proposal': ('diamond', 'warn'),
-          'file': ('check', 'ok'), 'summary': ('dot', 'ok')}
+          'file': ('check', 'ok'), 'summary': ('dot', 'ok'), 'checkpoint': ('diamond', 'warn')}
 # Lines, not boxes: one row each, with Copy at the end of it rather than under it.
 COMPACT_KINDS = ('tool', 'note')
 # The titles a line does not need to show, because its mark already says who it is.
@@ -618,6 +620,161 @@ class Activity(QFrame):
         self.meta.setText('(' + ' · '.join(parts) + ')')
 
 
+# -- guided conversion -----------------------------------------------------------------------
+
+class Guide:
+    """A guided conversion in this conversation: the files, whether to stop before each
+    step, and the step the assistant is in."""
+
+    def __init__(self, source, example, pause=True):
+        self.source, self.example, self.pause = Path(source), Path(example), bool(pause)
+        self.stage = None
+
+
+class StepPill(QFrame):
+    """One of Summit's five steps in the guide: a mark and its name; a click shows the step."""
+
+    def __init__(self, index, show, parent=None):
+        super().__init__(parent)
+        self.setObjectName('guideStep')
+        self.index, self._show_step = index, show
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip(f'{guided.STAGE_TITLES[index]}: {guided.STAGE_WORK[index]}. Click to look at it.')
+        row = QHBoxLayout(self)
+        row.setContentsMargins(4, 2, 8, 2)
+        row.setSpacing(2)
+        self.glyph = chat_motion.Glyph('ring', 'muted')
+        self.name = _label(guided.STAGES[index], 'guideStepName', wrap=False)
+        row.addWidget(self.glyph, 0, Qt.AlignmentFlag.AlignVCenter)
+        row.addWidget(self.name, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.state = ''
+        self.set_state('todo')
+
+    def set_state(self, state):
+        if state == self.state:
+            return
+        self.state = state
+        self.glyph.set(*{'doing': ('spin', 'accent'), 'done': ('check', 'ok'),
+                         'skipped': ('dot', 'muted')}.get(state, ('ring', 'muted')))
+        self.setProperty('state', state)
+        for widget in (self, self.name):
+            widget.style().unpolish(widget)
+            widget.style().polish(widget)
+
+    def mouseReleaseEvent(self, event):
+        super().mouseReleaseEvent(event)
+        self._show_step(self.index)
+
+
+class GuideBar(QFrame):
+    """The guided conversion at the top of the pane: what is being made like what, and
+    Summit's five steps with the one the assistant is in turning."""
+
+    def __init__(self, panel, parent=None):
+        super().__init__(parent)
+        self.setObjectName('assistantGuide')
+        self.panel = panel
+        box = QVBoxLayout(self)
+        box.setContentsMargins(10, 6, 10, 6)
+        box.setSpacing(4)
+        top = QHBoxLayout()
+        top.setSpacing(4)
+        self.heading = _label('', 'guideHeading')
+        top.addWidget(self.heading, 1)
+        self.example_button = QPushButton('Open example')
+        self.example_button.setObjectName('cardAction')
+        self.example_button.setFlat(True)
+        self.example_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.example_button.clicked.connect(lambda _checked=False: self.open_example())
+        top.addWidget(self.example_button)
+        box.addLayout(top)
+        steps = QHBoxLayout()
+        steps.setSpacing(2)
+        self.pills = [StepPill(index, panel.show_step) for index in range(len(guided.STAGES))]
+        for pill in self.pills:
+            steps.addWidget(pill)
+        steps.addStretch(1)
+        box.addLayout(steps)
+        self.example = None
+        self.stage = None
+        self.done = set()
+        self.hide()
+
+    def start(self, source, example):
+        self.example = Path(example)
+        self.heading.setText(f'Guided · {Path(source).name} → like {self.example.name}')
+        self.heading.setToolTip(f'Converting {source}\nto look like {example}')
+        self.example_button.setToolTip(f'Open {self.example.name} in the application this computer uses for it.')
+        self.stage, self.done = None, set()
+        self._render()
+        self.show()
+        chat_motion.fade_in(self)
+
+    def reach(self, stage):
+        """The assistant is in ``stage`` now; the step it left is done."""
+        if self.stage is not None and self.stage != stage:
+            self.done.add(self.stage)
+        self.stage = stage
+        self.done.discard(stage)
+        self._render()
+
+    def finish(self, ok):
+        if ok and self.stage is not None:
+            self.done.add(self.stage)
+        self.stage = None
+        self._render()
+
+    def _render(self):
+        furthest = max([*self.done, self.stage if self.stage is not None else -1], default=-1)
+        for pill in self.pills:
+            index = pill.index
+            pill.set_state('doing' if index == self.stage else 'done' if index in self.done
+                           else 'skipped' if index < furthest else 'todo')
+
+    def open_example(self):
+        if self.example is None or prompter.active() is not None or not self.example.exists():
+            return False
+        try:
+            filetools.open_file(str(self.example))
+        except (OSError, RuntimeError):
+            return False
+        return True
+
+
+class CheckpointCard(Card):
+    """A guided run waiting before its next step: what is done, what comes, and Continue."""
+
+    def __init__(self, panel, finished, coming, parent=None):
+        body = (f'{guided.STAGE_TITLES[finished]} is done: look it over in the window. '
+                if finished is not None else '') + f'Next the assistant will {guided.STAGE_WORK[coming]}.'
+        super().__init__(f'Next: {guided.STAGE_TITLES[coming]}', body, 'checkpoint', parent)
+        self.panel = panel
+        self.glyph.set('pulse', 'warn')
+        for button in (self.copy_button, self.markdown_button):   # a question, not a message to keep
+            self.actions.removeWidget(button)
+            button.hide()
+        buttons = QHBoxLayout()
+        buttons.setSpacing(4)
+        self.continue_button = QPushButton('Continue')
+        self.continue_button.setProperty('primary', True)
+        self.continue_button.setToolTip('Go on to the next step.')
+        self.continue_button.clicked.connect(lambda _checked=False: panel.guide_continue())
+        self.through_button = QPushButton('Don\'t stop again')
+        self.through_button.setToolTip('Go on, and run the remaining steps without stopping.')
+        self.through_button.clicked.connect(lambda _checked=False: panel.guide_continue(always=True))
+        self.outcome = _label('', 'muted')
+        buttons.addWidget(self.continue_button)
+        buttons.addWidget(self.through_button)
+        buttons.addWidget(self.outcome, 1)
+        self.box.addLayout(buttons)
+
+    def settle(self, text):
+        self.continue_button.setEnabled(False)
+        self.through_button.setEnabled(False)
+        self.outcome.setText(text)
+        self.glyph.set('check', 'ok')
+
+
 # -- the composer --------------------------------------------------------------------------
 
 class Composer(QPlainTextEdit):
@@ -696,6 +853,9 @@ class AssistantPanel(QWidget):
         self._streaming = None     # the card the model's words are going into
         self._pending = []         # tool lines spinning until their call comes back
         self._greeted = False      # the starters have come in once
+        self.guide = None          # a guided conversion in this conversation (Guide)
+        self._go = threading.Event()   # Continue, for a guided run waiting before a step
+        self._checkpoint = None    # the card it waits on
         self._key = None           # a key the person typed this session (never saved here)
         self._build()
         self.refresh_chip()
@@ -741,6 +901,14 @@ class AssistantPanel(QWidget):
         self.copy_button.setToolTip('Copy the whole conversation as Markdown.')
         self.copy_button.clicked.connect(self.copy_chat)
         actions.addWidget(self.copy_button)
+        self.guided_button = QPushButton('Guided…')
+        self.guided_button.setObjectName('cardAction')
+        self.guided_button.setFlat(True)
+        self.guided_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.guided_button.setToolTip('Convert a PDF to look like an example you have, step by step in '
+                                      'the window while you watch.')
+        self.guided_button.clicked.connect(lambda _checked=False: self.guided_dialog())
+        actions.addWidget(self.guided_button)
         actions.addStretch(1)
         self.pop_button = QPushButton('Pop out')
         self.pop_button.setObjectName('cardAction')
@@ -753,6 +921,9 @@ class AssistantPanel(QWidget):
         self.settings_button.clicked.connect(self.open_settings)
         actions.addWidget(self.settings_button)
         layout.addLayout(actions)
+
+        self.guide_bar = GuideBar(self)
+        layout.addWidget(self.guide_bar)
 
         self.plan_box = QFrame()
         self.plan_box.setObjectName('assistantPlan')
@@ -830,6 +1001,13 @@ class AssistantPanel(QWidget):
         self.sign_in_now.setProperty('primary', True)
         self.sign_in_now.clicked.connect(self.open_settings)
         box.addWidget(self.sign_in_now)
+        self.guided_now = QPushButton('Convert a PDF to look like an example…')
+        self.guided_now.setObjectName('assistantGuided')
+        self.guided_now.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.guided_now.setToolTip('Guided conversion: give a PDF and an example of the result you want; '
+                                   'the assistant works through each step in the window while you watch.')
+        self.guided_now.clicked.connect(lambda _checked=False: self.guided_dialog())
+        box.addWidget(self.guided_now)
         self.starters = QVBoxLayout()
         self.starters.setSpacing(4)
         for text in STARTERS:
@@ -866,6 +1044,7 @@ class AssistantPanel(QWidget):
             'A key, another provider or a model on this computer are under Advanced there.'
             if offers else 'Choose a model in AI settings… to start.')
         self.sign_in_now.setVisible(not ready)
+        self.guided_now.setVisible(ready)
         for index in range(self.starters.count()):
             widget = self.starters.itemAt(index).widget()
             if widget is not None:
@@ -954,6 +1133,8 @@ class AssistantPanel(QWidget):
         self.cards.clear()
         self._streaming = None
         self._pending = []
+        self._checkpoint = None
+        self._end_guide()
         self.agent = None
         self.plan_box.hide()
         self.status.setText('')
@@ -997,29 +1178,33 @@ class AssistantPanel(QWidget):
         self.composer.clear()
         self.ask(task)
 
-    def ask(self, task, *, mode=None):
-        """Start a run on ``task``, or steer the run that is going."""
+    def ask(self, task, *, mode=None, shown=None):
+        """Start a run on ``task``, or steer the run that is going. ``shown``: what the
+        chat shows of it, when the task itself is longer (a guided conversion's)."""
         task = str(task).strip()
         if not task:
             return False
+        shown = str(shown).strip() if shown else task
         if mode is not None:
             index = self.mode_box.findData(mode)
             if index >= 0:
                 self.mode_box.setCurrentIndex(index)
         if self.running():
             self.agent.steer(task)
-            self.add_card(Card('You, while it works', task, 'user'))
+            self.add_card(Card('You, while it works', shown, 'user'))
             return True
         provider = self._provider()
         if provider is None:
             return False
-        self.add_card(Card('You', task, 'user'))
+        self.add_card(Card('You', shown, 'user'))
         session = self._session()
         self.agent = llm_agent.Agent(
             session, provider, mode=self.mode, pdf_view=setting(self.settings, 'pdf_view'),
             limits=make_limits(self.settings, self.mode), output_folder=session.output_folder,
             approve=self._approve, on_event=None, tools=setting(self.settings, 'tools') or 'auto',
             tool_calls=setting(self.settings, 'tool_calls') or 'auto', in_window=self.bridge.in_window)
+        if self.guide is not None:
+            self.agent.before_call = self._before_call   # the window follows, and may stop
         self.thread = RunThread(self.agent, task, self)
         self.agent.on_event = self.thread.event.emit  # queued: cards are built on the GUI thread
         self.thread.event.connect(self._on_event)
@@ -1031,6 +1216,7 @@ class AssistantPanel(QWidget):
     def stop(self):
         if self.agent is not None:
             self.agent.stop()
+            self._go.set()   # a guided run waiting for Continue wakes and sees the stop
             self.activity.say('Stopping')
             self.status.setText('Stopping…')
 
@@ -1057,6 +1243,9 @@ class AssistantPanel(QWidget):
             for card in self._pending:   # calls the run never made
                 card.abandon()
             self._pending = []
+            if self._checkpoint is not None:
+                self._checkpoint.settle('Stopped.')
+                self._checkpoint = None
         self._light(busy)
         self._show_empty()
         self.status.setText('' if busy else self.status.text())   # the working line says it now
@@ -1065,6 +1254,116 @@ class AssistantPanel(QWidget):
         save_setting(self.settings, 'mode', self.mode)
         if self.running():
             self.agent.set_mode(self.mode)
+
+    # -- guided conversion ---------------------------------------------------------------
+
+    def show_step(self, index):
+        """Show one of the window's five steps (a click on the guide's steps)."""
+        self.window.navigation.setCurrentRow(index)
+
+    def guided_dialog(self):
+        """**Guided…**: ask for the PDF and the example, then start."""
+        if self.running():
+            self.note('The assistant is still working. Stop it first.', 'note')
+            return False
+        if not configured(self.settings):
+            self.note('Sign in to the assistant in AI settings… first (or choose a model there).', 'error')
+            self.open_settings()
+            if not configured(self.settings):
+                return False
+        window = self.window
+        source = next((str(path) for path in (window.source_pdf_path, window.current_pdf_path,
+                                               window.organizer.staged_path())
+                       if path and str(path).casefold().endswith('.pdf')), '')
+        preset = llm.PRESETS.get(setting(self.settings, 'provider'))
+        where = llm.locality(setting(self.settings, 'base_url') or llm._default_base(preset)) if preset else 'local'
+        dialog = GuidedDialog(self, source=source, cloud=preset.name if preset and where != 'local' else '')
+        if prompter.exec_dialog(dialog, key='guided_conversion') != int(QDialog.DialogCode.Accepted.value):
+            return False
+        return self.start_guided(*dialog.values())
+
+    def start_guided(self, source, example, notes='', pause=True):
+        """Convert ``source`` to look like ``example``, the window following each step."""
+        if self.running():
+            self.note('The assistant is still working. Stop it first.', 'note')
+            return False
+        problem = guided.example_problem(source, example)
+        if problem:
+            self.note(problem, 'error')
+            return False
+        source, example = Path(source).expanduser().resolve(), Path(example).expanduser().resolve()
+        if self.cards:   # a guided conversion is a conversation of its own
+            self.clear()
+            self.show_pending_proposals()
+        session = self._session()
+        session.example = example
+        session.extra_roots = list(dict.fromkeys([*session.extra_roots, source.parent, example.parent]))
+        session.refresh_roots()
+        session.readable(example)   # a protected input from now on: never written over
+        self.guide = Guide(source, example, pause)
+        self.guide_bar.start(source, example)
+        if not self.ask(guided.task(source, example, notes), shown=guided.shown(source, example)):
+            self._end_guide()
+            return False
+        return True
+
+    def _end_guide(self):
+        self.guide = None
+        self.guide_bar.hide()
+        if self.session is not None:
+            self.session.example = None
+
+    def _before_call(self, name, _arguments):
+        """On the agent's thread before each call: show the step it works in, and wait
+        for Continue first when the run is leaving a step and pauses are on."""
+        stage = guided.stage_of(name)
+        if stage is None:
+            return
+        if not self.bridge.in_window(lambda: self._guide_to(stage)):
+            return
+        agent = self.agent
+        while not self._go.wait(0.1):
+            if agent is None or agent._stop.is_set():
+                return
+        if agent is None or agent._stop.is_set():
+            return
+        self.bridge.in_window(lambda: self._guide_enter(stage))
+
+    def _guide_to(self, stage):
+        """True when the run must wait for the person before ``stage``."""
+        guide = self.guide
+        if guide is None or stage == guide.stage:
+            return False
+        if guide.pause and guide.stage is not None:
+            self._go.clear()
+            self._checkpoint = self.add_card(CheckpointCard(self, guide.stage, stage))
+            self.activity.say('Waiting for you')
+            self.window.statusBar().showMessage(
+                f'The assistant finished {guided.STAGE_TITLES[guide.stage]}. Look it over, then press '
+                'Continue in the assistant.', 15000)
+            return True
+        self._guide_enter(stage)
+        return False
+
+    def _guide_enter(self, stage):
+        guide = self.guide
+        if guide is None:
+            return
+        guide.stage = stage
+        self.guide_bar.reach(stage)
+        self.show_step(stage)
+        self.window.statusBar().showMessage(
+            f'Assistant · {guided.STAGE_TITLES[stage]}: {guided.STAGE_WORK[stage]}.', 15000)
+        self._say_next()
+
+    def guide_continue(self, always=False):
+        """Continue (and, ``always``, do not stop again in this conversion)."""
+        if always and self.guide is not None:
+            self.guide.pause = False
+        if self._checkpoint is not None:
+            self._checkpoint.settle('Continued; no more stops.' if always else 'Continued.')
+            self._checkpoint = None
+        self._go.set()
 
     # -- the session and the provider -----------------------------------------------
 
@@ -1223,6 +1522,9 @@ class AssistantPanel(QWidget):
     def _on_done(self, result, error):
         self._working(False)
         self.thread = None
+        if self.guide is not None:
+            self.guide.stage = None
+            self.guide_bar.finish(not error and result is not None and result.status == 'done')
         if error:
             self.note(error, 'error')
             self.status.setText('The run failed.')
@@ -1329,6 +1631,95 @@ class AssistantWindow(QWidget):
     def closeEvent(self, event):
         super().closeEvent(event)
         self.closed.emit()
+
+
+class GuidedDialog(QDialog):
+    """**Guided conversion**: the PDF to convert, an example of the result, a few words,
+    and whether to stop before each step."""
+
+    def __init__(self, parent, *, source='', example='', cloud=''):
+        super().__init__(parent)
+        self.setWindowTitle('Guided conversion')
+        self.setMinimumWidth(560)
+        layout = QVBoxLayout(self)
+        layout.setSpacing(10)
+        layout.addWidget(_label('Make a PDF come out like an example', 'aiTitle'))
+        layout.addWidget(_label(
+            'The assistant works through Summit’s steps in this window while you watch: it opens the '
+            'PDF, picks the pack, extracts, shapes the tables like your example and exports in its '
+            'format. Every cell it writes is marked ✓ for you to check.', 'muted'))
+        form = QFormLayout()
+        form.setSpacing(8)
+        self.source_edit = QLineEdit(str(source or ''))
+        self.source_edit.setPlaceholderText('The PDF to convert')
+        form.addRow('Convert:', self._with_browse(self.source_edit, self._browse_source))
+        self.example_edit = QLineEdit(str(example or ''))
+        self.example_edit.setPlaceholderText('A PDF, Excel workbook or CSV that looks the way you want')
+        form.addRow('Like this:', self._with_browse(self.example_edit, self._browse_example))
+        self.notes = QPlainTextEdit()
+        self.notes.setPlaceholderText('Anything else? For example: one row per bundle, totals at the bottom, '
+                                      'only the packing list.')
+        self.notes.setFixedHeight(QFontMetrics(self.notes.font()).lineSpacing() * 4 + 16)
+        form.addRow('Notes:', self.notes)
+        layout.addLayout(form)
+        self.pause = TickBox('Stop before each step so I can look it over')
+        self.pause.setChecked(True)
+        layout.addWidget(self.pause)
+        if cloud:
+            layout.addWidget(_label(f'The example’s pages and text go to {cloud} too, with the PDF’s.', 'muted'))
+        self.problem = _label('', 'muted')
+        layout.addWidget(self.problem)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        self.start_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        self.start_button.setText('Start')
+        self.start_button.setProperty('primary', True)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        for edit in (self.source_edit, self.example_edit):
+            edit.textChanged.connect(self._check)
+        self._check()
+
+    def _with_browse(self, edit, browse):
+        holder = QWidget()
+        row = QHBoxLayout(holder)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(6)
+        row.addWidget(edit, 1)
+        button = QPushButton('Browse…')
+        button.clicked.connect(lambda _checked=False: browse())
+        row.addWidget(button)
+        return holder
+
+    def _start_folder(self, edit):
+        text = edit.text().strip() or self.source_edit.text().strip()
+        return str(Path(text).expanduser().parent) if text else str(Path.home())
+
+    def _browse_source(self):
+        path, _chosen = prompter.open_file_name(self, 'PDF to convert', self._start_folder(self.source_edit),
+                                                'PDF files (*.pdf)', key='guided_source')
+        if path:
+            self.source_edit.setText(path)
+
+    def _browse_example(self):
+        path, _chosen = prompter.open_file_name(
+            self, 'An example of the result', self._start_folder(self.example_edit),
+            'Examples (*.pdf *.xlsx *.xlsm *.csv);;PDF files (*.pdf);;Excel workbooks (*.xlsx *.xlsm);;'
+            'CSV files (*.csv)', key='guided_example')
+        if path:
+            self.example_edit.setText(path)
+
+    def _check(self):
+        source, example = self.source_edit.text().strip(), self.example_edit.text().strip()
+        problem = guided.example_problem(source, example)
+        self.start_button.setEnabled(not problem)
+        self.problem.setText(problem if source and example else '')
+        return problem
+
+    def values(self):
+        """(source, example, notes, pause)."""
+        return (self.source_edit.text().strip(), self.example_edit.text().strip(),
+                self.notes.toPlainText().strip(), self.pause.isChecked())
 
 
 # -- settings dialog -----------------------------------------------------------------------

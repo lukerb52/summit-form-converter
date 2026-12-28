@@ -93,7 +93,7 @@ For a source run `appinfo.bundle_root()` is the checkout (not `src/`), so bundle
 | `prompter.py` | Every dialog in `gui.py`, the organizer, guided review and Data Studio: Qt dialogs for a person; under `prompter.automated(...)` answers by key or the Esc answer, recorded, never shown |
 | `bugreport.py` | **Help → Report a problem or request a feature…** (and the blue **Report a problem** button in the menu bar's right corner): `collect` (this install, this machine, this document — never a cell value, never a key), `report_text`, `ReportDialog` (what the person writes first, then a full preview), `issue_url` / `mail_url` (a GitHub issue or the person's own mail client), a window picture saved beside the report. Summit sends nothing itself |
 | `automation_session.py` | `HeadlessSession` (offscreen `MainWindow`, private copy of the user's settings, prompts automated always or only during calls) and `GuiSession`: allowed folders, input protection, one undo step per tool call, ✓ marks with provenance, jobs (`start_job`/`run_job`/`poll_jobs`) for work that outlives a call, front-end hooks `on_wait`, `confirm`, `call_seconds` |
-| `automation_tools.py` | Tool registry (24 tools, JSON schemas, validator, access classes read/run/edit/write, MCP annotations, result caps); `call(session, name, args)`, `call_with_images` (rendered pages come back separately) |
+| `automation_tools.py` | Tool registry (25 tools, JSON schemas, validator, access classes read/run/edit/write, MCP annotations, result caps); `call(session, name, args)`, `call_with_images` (rendered pages come back separately) |
 | `page_images.py` | `Pages.from_plan(organizer.plan())` / `Pages.from_file(pdf)`: pages as JPEGs (≤ 1.15 MP), zoomed regions (≤ 400 DPI, cell outlined), page text, ignore regions outlined; never writes |
 | `mcp_server.py` | MCP over stdio (JSON-RPC 2.0, revisions 2024-11-05 to 2025-11-25; a 2026-07-28 `server/discover` probe gets "Method not found"): tools, prompts, progress, cancellation, roots, elicitation, logging; `claim_stdout` keeps stray output off the protocol |
 | `automation_cli.py` | `convert`, `tool`, `tools`, `mcp`, `agent` commands; `main.py` dispatches them before any window (Windows: `summit-cli.exe`) |
@@ -101,6 +101,7 @@ For a source run `appinfo.bundle_root()` is the checkout (not `src/`), so bundle
 | `llm_agent.py` | The agent loop: `Agent(session, provider, mode='autopilot'|'propose', pdf_view=…)`, the permission gate, proposals (`pending_proposals`/`apply_proposal`/`reject_proposal`), step/time/token limits, stop and steering, page attachment and context fitting, `needs_person` |
 | `llm_panel.py` | The Assistant pane: `AssistantPanel` (a chat window laid out like a terminal agent — a gutter mark per line, **Copy** / **Copy as Markdown**, rendered Markdown, Enter to send, **New chat**, **Copy chat**, mode switch, streaming, tool and proposal cards, file cards with **Open** / **Show in folder**, run summary with **Undo run**, steering, starter prompts, **Pop out** / **Dock**), `AssistantWindow` (the popped-out window), `Bridge` (the agent thread's window work marshalled to the GUI thread), `AiSettingsDialog` (sign-in drop-down first; key, provider, address and limits under **Advanced**), `SignInCodeDialog`/`ask_for_code` (the pasted code, link in a copyable box) and the `ai/…` settings helpers |
 | `chat_motion.py` | The chat's painted marks and motion: `Glyph` (gutter marks, spinner, pulse), `Shimmer` (the working verb), `fade_in`, `Follow` (glide to the end, let go on scroll-up), `enabled()` (off under automation or `SUMMIT_REDUCE_MOTION=1`) |
+| `guided.py` | Guided conversion without a window: the five stages, `STAGE_OF_TOOL` / `stage_of`, `example_problem`, `task` (what the model is asked), `shown` |
 
 ## Running and testing
 
@@ -359,7 +360,7 @@ Desktop, Codex, Cursor, VS Code, LM Studio and MCP Inspector.
 
 **Models and the agent loop (phase 2 of `AI_AUTOMATION_PLAN.md`).**
 `summit-form-converter agent IN… --provider P --model M --task "…" --out DIR` lets a
-language model do a task on each document unattended, through the same 24 tools: it
+language model do a task on each document unattended, through the same tools: it
 writes the model's files, the `--export` outputs, a `.summitfc` with its changes
 (✓-marked) or its proposals, and `<name>.report.json` (run, transcript, what still
 needs a person). Exit 0 clean, 2 needs review, 1 failed.
@@ -464,6 +465,25 @@ the document header opens a right-hand pane (`llm_panel.AssistantPanel`, a fourt
   person scrolled up (`Follow`), the starters come in one after another the first time
   the pane shows. Painted widgets tick only while they move. `SUMMIT_REDUCE_MOTION=1`
   or automation (`prompter.active()`) turns all motion off.
+- **Guided conversion** (user intention, 2026-12-28: "I want this PDF extracted to look
+  like this PDF", with the program running through it so the person sees what happens).
+  Started from **File → Guided conversion…**, **Convert like an example…** on the Import
+  page (`MainWindow.start_guided_conversion`), or **Guided…** / the empty state's button
+  in the pane: `GuidedDialog` (PDF, example PDF/xlsx/xlsm/csv, notes, **Stop before each
+  step**, a cloud note) → `AssistantPanel.start_guided`. That clears the chat, sets
+  `session.example` (made a protected input at once), adds both files' folders to
+  `extra_roots`, shows the `GuideBar` (heading, **Open example**, five `StepPill`s:
+  spinner on the current step, ✓ done, dot skipped; a click shows the step) and asks
+  `guided.task(…)` with `guided.shown(…)` as the visible message. `Agent.before_call`
+  (agent thread, before each call; its wait is added back to the time limit) is
+  `_before_call`: a tool in `guided.STAGE_OF_TOOL` whose stage differs from the current
+  one goes to that window step (`navigation.setCurrentRow`, status-bar narration), and
+  with pauses on and a stage finished it first adds a `CheckpointCard` (**Continue** /
+  **Don't stop again**) and waits on `_go`; Stop sets `_go` too, and the card settles
+  "Stopped.". The `view_example` tool shows the model the example (`session.example`
+  or `path`): PDF pages as images with text (4 a call), workbook/CSV tables as text.
+  The task tells the model that the example is layout only (every value from the PDF).
+  `CLOUD_SENDS` names the example. Not yet run against a real model.
 - A file the assistant writes (the `export` and `save_project` tools, and the copy saved
   before replacing an unsaved document) shows as a green `FileCard` (`cardKind="file"`,
   title `Exported · name` / `Saved project · name`) with **Open** (`filetools.open_file`),

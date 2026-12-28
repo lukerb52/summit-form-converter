@@ -428,6 +428,14 @@ class PageOrganizer(QWidget):
         self._refresh(0)
         return True
 
+    def clear(self):
+        """Drop the staged PDF (the caller has already confirmed any discard)."""
+        self._plan = self._saved = ()
+        self._saved_path = None
+        self._sources = set()
+        self._history.clear()
+        self._refresh(-1)
+
     def closeEvent(self, event):
         # Release the staged file before its directory goes away: Windows cannot
         # delete a file QPdfDocument still holds open.

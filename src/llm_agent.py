@@ -183,6 +183,9 @@ class Agent:
         self.output_folder = Path(output_folder).expanduser().resolve() if output_folder else None
         self.approve = approve
         self.on_event = on_event
+        # (name, arguments) on the agent's thread before each call runs: a guided run shows
+        # the step in the window and may wait for the person. Its wait is not run time.
+        self.before_call = None
         self.tools = tools
         self.tool_calls = tool_calls
         self.max_output_tokens = max_output_tokens
@@ -431,6 +434,15 @@ class Agent:
             for call in calls:
                 if self._stop.is_set():
                     break
+                if self.before_call is not None:
+                    held = time.monotonic()
+                    try:
+                        self.before_call(call.name, dict(call.arguments))
+                    except Exception:
+                        pass  # a front end's fault never ends a run
+                    self._deadline += time.monotonic() - held
+                    if self._stop.is_set():
+                        break
                 result, pictures = self._gate(call)
                 results.append(self._result(call, result, pictures))
                 self.calls_made += 1

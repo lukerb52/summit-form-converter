@@ -526,6 +526,34 @@ class LimitsTests(AgentTestCase):
         self.assertEqual(len(last['results']), 2)
         self.assertIn('the run was stopped', json.dumps(last['results']))
 
+    def test_before_call_sees_each_call_first_and_its_wait_is_not_run_time(self):
+        seen = []
+
+        def hold(name, arguments):
+            seen.append((name, arguments))
+            time.sleep(0.4)   # a person looking things over before Continue
+
+        agent, provider = self.agent([call('read_sheet', sheet='Data'), 'Done.'],
+                                     limits=llm_agent.Limits(seconds=0.3))
+        agent.before_call = hold
+        result = agent.run('Read it.')
+        self.assertEqual((result.status, result.reason), ('done', 'answered'), 'the wait did not use up the time')
+        self.assertEqual(seen, [('read_sheet', {'sheet': 'Data'})])
+        self.assertEqual(len(provider.requests), 2)
+
+    def test_a_stop_while_before_call_waits_runs_nothing(self):
+        agent = None
+
+        def stop_meanwhile(_name, _arguments):
+            agent.stop()
+
+        agent, provider = self.agent([call('read_sheet'), 'Never asked.'])
+        agent.before_call = stop_meanwhile
+        result = agent.run('Read it.')
+        self.assertEqual((result.status, result.reason), ('stopped', 'stopped'))
+        self.assertEqual(result.tool_calls, 0)
+        self.assertIn('the run was stopped', json.dumps(agent.messages[-1]['results']))
+
     def test_a_steering_message_reaches_the_model_at_its_next_step(self):
         agent = None
 

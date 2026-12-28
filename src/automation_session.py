@@ -133,6 +133,8 @@ class Session:
         self.actor = dict(actor or {'by': 'automation'})
         self.inputs: set[Path] = set()  # every file opened in this session: never written
         self.plan: list[dict] = []      # update_plan's checklist
+        # A guided conversion's example of the result the person wants (view_example), or None.
+        self.example: Path | None = None
         # What each undoable tool call changed, newest last: 'document' or 'pages'.
         self.undo_kinds: list[str] = []
         self.jobs: dict[str, Job] = {}

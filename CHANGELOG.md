@@ -37,6 +37,14 @@ file format, no pack API and no command line.
   to-do list. Lines fade in and the chat follows the newest one unless you scroll up
   (`SUMMIT_REDUCE_MOTION=1` turns motion off). The run summary no longer repeats the
   answer above it.
+- **Guided conversion: make a PDF look like an example you have.** File → **Guided
+  conversion…** (or **Convert like an example…** on the Import step) takes the PDF and a
+  PDF, workbook or CSV that looks the way you want. The assistant works through Import,
+  Organize PDF, Scan options, Edit and Export while the window follows it step by step,
+  and it stops before each step until you press **Continue**. The example only sets the
+  layout: every value comes from your PDF.
+- **File → New** (Ctrl+N) closes the open document and starts empty. It asks you to
+  save unsaved changes first.
 
 ## [1.0.0] — 2026-12-22
 

@@ -446,6 +446,85 @@ class TerminalLookTests(PanelTestCase):
             self.assertIsNone(card.graphicsEffect(), 'reduced motion: nothing moves')
 
 
+class GuidedTests(PanelTestCase):
+    """Guided conversion: the window follows the assistant through the steps, and it
+    stops before leaving each one until the person presses Continue."""
+
+    def files(self):
+        from test_guided import make_pdf
+        source = make_pdf(self.root / f'scan-{self._testMethodName}.pdf')
+        example = self.write_csv('goal.csv')
+        return source, example
+
+    def test_it_follows_the_steps_and_waits_for_continue(self):
+        source, example = self.files()
+        provider = self.scripted([call('open_document', path=str(source), discard_unsaved=True),
+                                  call('list_packs'), 'Converted.'])
+        self.assertTrue(self.panel.start_guided(source, example, 'one row per bundle', pause=True))
+        self.assertEqual(self.cards()[0][2], f'Make {source.name} look like goal.csv.')
+        self.assertTrue(self.pump_until(lambda: self.panel._checkpoint is not None), 'it never stopped to wait')
+        self.assertIn('Guided conversion', json.dumps(provider.requests[0]['messages'], default=str))
+
+        navigation = self.window.navigation
+        self.assertEqual(navigation.currentRow(), self.window.IMPORT_STEP, 'still showing the step it finished')
+        self.assertEqual(self.panel.guide_bar.pills[0].state, 'doing')
+        self.assertEqual(self.panel._checkpoint.title.text(), 'Next: Scan options')
+        self.assertEqual(len(provider.requests), 2, 'the list_packs call waits')
+        self.assertTrue(self.panel.running())
+
+        self.panel.guide_continue()
+        self.assertTrue(self.panel.wait(60))
+        self.settle()
+        self.assertEqual(navigation.currentRow(), self.window.SCAN_STEP, 'the window followed')
+        self.assertEqual([pill.state for pill in self.panel.guide_bar.pills],
+                         ['done', 'skipped', 'done', 'todo', 'todo'])
+        checkpoint = self.card_of('checkpoint')
+        self.assertEqual(checkpoint.outcome.text(), 'Continued.')
+        self.assertIn('Converted.', [body for _kind, _title, body in self.cards()])
+        self.assertIn(Path(example).resolve(), self.panel.session.protected(), 'the example is never written')
+
+    def test_without_pauses_it_runs_through_and_stop_ends_a_wait(self):
+        source, example = self.files()
+        self.scripted([call('open_document', path=str(source), discard_unsaved=True), call('list_packs'),
+                       'Converted.'])
+        self.assertTrue(self.panel.start_guided(source, example, pause=False))
+        self.assertTrue(self.panel.wait(60))
+        self.settle()
+        self.assertNotIn('checkpoint', self.kinds())
+        self.assertEqual(self.window.navigation.currentRow(), self.window.SCAN_STEP)
+
+        self.scripted([call('open_document', path=str(source), discard_unsaved=True), call('list_packs'),
+                       'Never.'])
+        self.assertTrue(self.panel.start_guided(source, example, pause=True))
+        self.assertTrue(self.pump_until(lambda: self.panel._checkpoint is not None))
+        checkpoint = self.panel._checkpoint
+        self.panel.stop()
+        self.assertTrue(self.panel.wait(30), 'Stop did not end the wait')
+        self.settle()
+        self.assertEqual(checkpoint.outcome.text(), 'Stopped.')
+        self.assertEqual(self.window.navigation.currentRow(), self.window.IMPORT_STEP)
+
+    def test_a_bad_pair_of_files_does_not_start(self):
+        source, _example = self.files()
+        self.assertFalse(self.panel.start_guided(source, source))
+        self.assertIn('is the PDF to convert', self.cards()[-1][2])
+        self.assertIsNone(self.panel.guide)
+        self.assertTrue(self.panel.guide_bar.isHidden())
+
+    def test_the_dialog_starts_only_with_two_usable_files(self):
+        source, example = self.files()
+        dialog = llm_panel.GuidedDialog(self.panel, source=str(source), cloud='Anthropic (Claude)')
+        self.addCleanup(dialog.deleteLater)
+        self.assertFalse(dialog.start_button.isEnabled())
+        dialog.example_edit.setText(str(source))
+        self.assertIn('is the PDF to convert', dialog.problem.text())
+        dialog.example_edit.setText(str(example))
+        dialog.notes.setPlainText('Totals at the bottom.')
+        self.assertTrue(dialog.start_button.isEnabled())
+        self.assertEqual(dialog.values(), (str(source), str(example), 'Totals at the bottom.', True))
+        self.assertIn('go to Anthropic (Claude) too', ' '.join(labels(dialog)))
+
+
 class GateTests(PanelTestCase):
     """The permission gate through the panel: what it asks, and what a No does."""
 

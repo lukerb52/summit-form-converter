@@ -67,6 +67,35 @@ class SessionSafetyTests(unittest.TestCase):
         self.assertIsNone(self.window.current_savefile)
         self.assertFalse(self.window.undo_stack)
 
+    def test_new_document_asks_first_and_cancel_keeps_everything(self):
+        action = next(a for a in self.window.menuBar().actions()[0].menu().actions() if a.text() == 'New')
+        self.assertEqual(action.shortcut().toString(), 'Ctrl+N')
+        with patch('gui.QMessageBox.question', return_value=QMessageBox.StandardButton.Cancel) as asked:
+            action.trigger()
+        asked.assert_called_once()
+        self.assertEqual(self.window.rows, self.original)
+        self.assertTrue(self.window.unsaved_changes)
+        self.window.current_savefile = None
+        with patch('gui.QMessageBox.question', return_value=QMessageBox.StandardButton.Save), \
+                patch('gui.QFileDialog.getSaveFileName', return_value=('', '')):
+            self.assertFalse(self.window.new_document())
+        self.assertEqual(self.window.rows, self.original)
+
+    def test_new_document_after_discard_starts_empty(self):
+        self.window.source_pdf_path = self.window.current_pdf_path = '/somewhere/old.pdf'
+        with patch('gui.QMessageBox.question', return_value=QMessageBox.StandardButton.Discard):
+            self.assertTrue(self.window.new_document())
+        self.assertEqual(self.window.rows, [])
+        self.assertFalse(self.window.undo_stack)
+        self.assertIsNone(self.window.current_savefile)
+        self.assertIsNone(self.window.current_pdf_path)
+        self.assertEqual(self.window.organizer.staged_path(), '')
+        self.assertFalse(self.window.unsaved_changes)
+        self.assertEqual(self.window.navigation.currentRow(), self.window.IMPORT_STEP)
+        with patch('gui.QMessageBox.question') as asked:
+            self.assertTrue(self.window.new_document())
+        asked.assert_not_called()
+
     def test_failed_project_restores_old_session(self):
         target = Path(self.temp.name) / 'broken.summitfc'
         target.write_bytes(b'not a zip')

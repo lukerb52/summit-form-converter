@@ -399,6 +399,18 @@ QFrame#assistantCard[cardKind="summary"] { background: #0b1b17; border: 0; borde
 QFrame#assistantCard[cardKind="file"] { background: #0b2a24; border-color: #059669; }
 QFrame#assistantActivity, QFrame#assistantActivity > QWidget { background: transparent; border: 0; }
 QFrame#assistantPlan { background: #0f172a; border: 1px solid #263247; border-radius: 10px; }
+QFrame#assistantGuide { background: #0c2238; border: 1px solid #0369a1; border-radius: 10px; }
+QFrame#assistantGuide QLabel { background: transparent; }
+QLabel#guideHeading { color: #7dd3fc; font-weight: 700; }
+QFrame#guideStep { background: transparent; border: 1px solid transparent; border-radius: 9px; }
+QFrame#guideStep:hover { border-color: #334155; }
+QFrame#guideStep[state="doing"] { background: #0f3352; border-color: #38bdf8; }
+QLabel#guideStepName { color: #64748b; font-weight: 600; }
+QFrame#guideStep[state="doing"] QLabel#guideStepName { color: #e5e7eb; }
+QFrame#guideStep[state="done"] QLabel#guideStepName { color: #34d399; }
+QFrame#assistantCard[cardKind="checkpoint"] { background: #2a2110; border-color: #b45309; }
+QPushButton#assistantGuided { background: #0c2238; border: 1px solid #0369a1; border-radius: 12px; padding: 10px 12px; color: #e5e7eb; font-weight: 600; text-align: left; }
+QPushButton#assistantGuided:hover { border-color: #38bdf8; }
 QLabel#cardWho { color: #7dd3fc; font-weight: 700; }
 QLabel#cardTool { color: #e5e7eb; font-family: 'Cascadia Mono', 'Consolas', 'DejaVu Sans Mono', monospace; font-weight: 700; }
 QLabel#cardDetail { color: #64748b; font-family: 'Cascadia Mono', 'Consolas', 'DejaVu Sans Mono', monospace; }
@@ -464,6 +476,18 @@ QFrame#assistantCard[cardKind="summary"] { background: #f0fdf7; border: 0; borde
 QFrame#assistantCard[cardKind="file"] { background: #ecfdf5; border-color: #6ee7b7; }
 QFrame#assistantActivity, QFrame#assistantActivity > QWidget { background: transparent; border: 0; }
 QFrame#assistantPlan { background: #ffffff; border: 1px solid #dbe3ee; border-radius: 10px; }
+QFrame#assistantGuide { background: #f0f9ff; border: 1px solid #7dd3fc; border-radius: 10px; }
+QFrame#assistantGuide QLabel { background: transparent; }
+QLabel#guideHeading { color: #0369a1; font-weight: 700; }
+QFrame#guideStep { background: transparent; border: 1px solid transparent; border-radius: 9px; }
+QFrame#guideStep:hover { border-color: #cbd5e1; }
+QFrame#guideStep[state="doing"] { background: #e0f2fe; border-color: #0284c7; }
+QLabel#guideStepName { color: #94a3b8; font-weight: 600; }
+QFrame#guideStep[state="doing"] QLabel#guideStepName { color: #0f172a; }
+QFrame#guideStep[state="done"] QLabel#guideStepName { color: #059669; }
+QFrame#assistantCard[cardKind="checkpoint"] { background: #fffbeb; border-color: #f59e0b; }
+QPushButton#assistantGuided { background: #f0f9ff; border: 1px solid #7dd3fc; border-radius: 12px; padding: 10px 12px; color: #0f172a; font-weight: 600; text-align: left; }
+QPushButton#assistantGuided:hover { border-color: #0284c7; }
 QLabel#cardWho { color: #0369a1; font-weight: 700; }
 QLabel#cardTool { color: #172033; font-family: 'Cascadia Mono', 'Consolas', 'DejaVu Sans Mono', monospace; font-weight: 700; }
 QLabel#cardDetail { color: #94a3b8; font-family: 'Cascadia Mono', 'Consolas', 'DejaVu Sans Mono', monospace; }
@@ -1154,6 +1178,17 @@ class MainWindow(QMainWindow):
         actions.addWidget(project)
         actions.addStretch()
         layout.addLayout(actions)
+        guided_row = QHBoxLayout()
+        guided_note = QLabel('Have an example of the result you want? The assistant can make this PDF '
+                             'look like it, step by step while you watch.')
+        guided_note.setObjectName('muted')
+        guided_note.setWordWrap(True)
+        self.guided_button = self._button("Convert like an example…", self.start_guided_conversion)
+        self.guided_button.setToolTip('Guided conversion: give a PDF and an example of the result you want, '
+                                      'and the assistant works through each step here while you watch.')
+        guided_row.addWidget(guided_note, 1)
+        guided_row.addWidget(self.guided_button)
+        layout.addLayout(guided_row)
         # The settings themselves live on the Scan options step; this line
         # just says what the next extraction will use.
         self.import_options_summary = QLabel()
@@ -1791,6 +1826,11 @@ class MainWindow(QMainWindow):
             self.assistant_panel = AssistantPanel(self)
             self.assistant_pane.layout().addWidget(self.assistant_panel)
         return self.assistant_panel
+
+    def start_guided_conversion(self):
+        """File › Guided conversion…: the assistant converts a PDF to look like an example,
+        working through each step in this window while the person watches."""
+        return self.show_assistant().guided_dialog()
 
     def show_assistant(self, width=400):
         panel = self.ensure_assistant()
@@ -2690,6 +2730,7 @@ class MainWindow(QMainWindow):
     def _build_menu(self):
         file_menu = self.menuBar().addMenu("&File")
         for text, shortcut, slot in (
+            ("New", "Ctrl+N", self.new_document),
             ("Open…", "Ctrl+O", self.open_file_dialog),
             ("Save project", "Ctrl+S", self.save_project),
             ("Save project as…", "Ctrl+Shift+S", lambda: self.save_project(True)),
@@ -2713,6 +2754,11 @@ class MainWindow(QMainWindow):
         import_options_action.setStatusTip("Extraction pack, company profile and OCR settings (step 3)")
         import_options_action.triggered.connect(self.show_import_options)
         file_menu.addAction(import_options_action)
+        guided_action = QAction("Guided conversion…", self)
+        guided_action.setStatusTip("Convert a PDF to look like an example you have; the assistant works "
+                                   "through each step while you watch")
+        guided_action.triggered.connect(self.start_guided_conversion)
+        file_menu.addAction(guided_action)
         file_menu.addSeparator()
         exit_action = QAction("Exit", self)
         exit_action.triggered.connect(self.close)
@@ -2983,6 +3029,26 @@ class MainWindow(QMainWindow):
         )
         if path:
             self.open_path(path)
+
+    def new_document(self):
+        """Close the open document and start empty, as at launch (asks to save first)."""
+        if not self._may_replace_document('starting a new document') or not self.organizer.confirm_discard():
+            return False
+        self._clear_extraction()
+        self._reset_document_data()
+        self.source_pdf_path = None
+        self.current_pdf_path = None
+        self.pdf_search_model.setSearchString('')
+        self.pdf_document.close()
+        self._pdf_hidden_by_user = False
+        self._hide_pdf_pane()
+        self.organizer.clear()
+        self.guided_review.restore({})
+        self.guided_review.acceptance = None
+        self._import_snapshot = None
+        self.navigation.setCurrentRow(self.IMPORT_STEP)
+        self.statusBar().showMessage('New document', 5000)
+        return True
 
     def import_pdf(self):
         """Start fresh with a new PDF (unsaved page edits are offered for discard)."""
