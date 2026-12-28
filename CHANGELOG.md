@@ -45,6 +45,10 @@ file format, no pack API and no command line.
   layout: every value comes from your PDF.
 - **File → New** (Ctrl+N) closes the open document and starts empty. It asks you to
   save unsaved changes first.
+- **Update** in the menu bar (also **Help → Check for updates…**) shows this version and
+  how Summit was installed, and asks GitHub for the latest release. A newer release
+  shows its notes and how to update this kind of install; **Download** opens the
+  matching file in your browser. Summit checks only when you open the window.
 
 ## [1.0.0] — 2026-12-22
 

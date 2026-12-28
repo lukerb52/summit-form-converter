@@ -96,6 +96,13 @@ class SessionSafetyTests(unittest.TestCase):
             self.assertTrue(self.window.new_document())
         asked.assert_not_called()
 
+    def test_update_sits_in_the_menu_bar(self):
+        action = next(a for a in self.window.menuBar().actions() if a.text() == '&Update')
+        self.assertIsNone(action.menu())
+        with patch('updates.show') as shown:
+            action.trigger()
+        shown.assert_called_once_with(self.window)
+
     def test_failed_project_restores_old_session(self):
         target = Path(self.temp.name) / 'broken.summitfc'
         target.write_bytes(b'not a zip')

@@ -283,7 +283,9 @@ bundled Windows/Linux installer.
 
 The checkout root holds only what you run: `run.sh` (Linux) or `run.bat` (Windows)
 starts Summit from source, and `build-linux`/`build-windows` (`.cmd` on Windows)
-build the installers. Everything else lives in folders:
+build the installers. Maintainers make a GitHub release with `./release.sh`
+(`release.bat` on Windows; `--dry-run` first, `--help` for the options). Everything
+else lives in folders:
 
 - `src/`: the application (`main.py` is the entry point)
 - `tests/`: the test suite; from the root run `python -m unittest discover -q`, or one

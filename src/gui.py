@@ -2824,6 +2824,15 @@ class MainWindow(QMainWindow):
             report = help_menu.addAction('Report a problem or request a feature…', self.report_problem)
             report.setStatusTip('Write what went wrong (or what you would like), see exactly what '
                                 'Summit would send, then choose GitHub or email')
+            help_menu.addAction('Check for updates…', self.check_for_updates).setStatusTip(
+                'Show this version and install type, and ask GitHub for the latest release')
+        self.update_action = QAction('&Update', self)
+        self.update_action.setStatusTip('Show this version and install type, and ask GitHub for '
+                                        'the latest release')
+        self.update_action.triggered.connect(self.check_for_updates)
+        # Help stays the last menu, as everywhere else.
+        self.menuBar().insertAction(help_menu.menuAction() if help_menu is not None else None,
+                                    self.update_action)
         self._add_report_button()
 
     def _add_report_button(self):
@@ -3589,6 +3598,11 @@ class MainWindow(QMainWindow):
         """
         import bugreport
         return bugreport.report(self, self)
+
+    def check_for_updates(self):
+        """Update in the menu bar: version, install type and the latest GitHub release."""
+        import updates
+        return updates.show(self)
 
     def manage_content_packs(self):
         pack_id, profile_id = self.pack_selector.currentData(), self.profile_selector.currentData()
