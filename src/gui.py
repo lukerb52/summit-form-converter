@@ -397,6 +397,7 @@ QFrame#assistantCard[cardKind="note"] { background: transparent; border: 0; }
 QFrame#assistantCard[cardKind="error"] { background: #2a1114; border-color: #b91c1c; }
 QFrame#assistantCard[cardKind="proposal"] { background: #0c2a3f; border-color: #0284c7; }
 QFrame#assistantCard[cardKind="summary"] { background: #101c33; border-color: #334155; }
+QFrame#assistantCard[cardKind="file"] { background: #0b2a24; border-color: #059669; }
 QLabel#cardWho { color: #7dd3fc; font-weight: 700; }
 QPushButton#cardAction { background: transparent; border: 0; color: #64748b; border-radius: 6px; padding: 2px 6px; font-weight: 500; }
 QPushButton#cardAction:hover { background: #1e293b; color: #e5e7eb; }
@@ -453,6 +454,7 @@ QFrame#assistantCard[cardKind="note"] { background: transparent; border: 0; }
 QFrame#assistantCard[cardKind="error"] { background: #fef2f2; border-color: #fca5a5; }
 QFrame#assistantCard[cardKind="proposal"] { background: #f0f9ff; border-color: #7dd3fc; }
 QFrame#assistantCard[cardKind="summary"] { background: #f8fafc; border-color: #cbd5e1; }
+QFrame#assistantCard[cardKind="file"] { background: #ecfdf5; border-color: #6ee7b7; }
 QLabel#cardWho { color: #0369a1; font-weight: 700; }
 QPushButton#cardAction { background: transparent; border: 0; color: #94a3b8; border-radius: 6px; padding: 2px 6px; font-weight: 500; }
 QPushButton#cardAction:hover { background: #e2e8f0; color: #172033; }
@@ -1755,6 +1757,7 @@ class MainWindow(QMainWindow):
     def _build_assistant_pane(self):
         """The Assistant pane, a splitter pane on the right; its panel is built on first use."""
         self.assistant_panel = None
+        self.assistant_window = None   # the popped-out window, made the first time it is wanted
         self.assistant_pane = QWidget()
         self.assistant_pane.setObjectName('assistantPane')
         self.assistant_pane.setMinimumWidth(280)
@@ -1775,21 +1778,68 @@ class MainWindow(QMainWindow):
 
     def show_assistant(self, width=400):
         panel = self.ensure_assistant()
+        if self.settings.value('ai/popped_out', False, type=bool):
+            self._show_assistant_window(panel)
+        else:
+            self._show_assistant_pane(panel, width)
+        if not self.document_header.assistant_toggle.isChecked():
+            self.document_header.assistant_toggle.setChecked(True)
+        return panel
+
+    def _show_assistant_pane(self, panel, width):
+        if panel.parent() is not self.assistant_pane:
+            self.assistant_pane.layout().addWidget(panel)
+            panel.show()
+        panel.placed(False)
+        if self.assistant_window is not None and self.assistant_window.isVisible():
+            self.settings.setValue('ai/window_geometry', self.assistant_window.saveGeometry())
+            self.assistant_window.hide()
         self.assistant_pane.show()
         sizes = self.main_splitter.sizes()
         if len(sizes) < 4 or sizes[-1] < self.assistant_pane.minimumWidth():
             total = sum(sizes) or self.width()
             keep = max(320, total - self.sidebar.width() - width)
             self.main_splitter.setSizes([self.sidebar.width(), keep, sizes[2] if len(sizes) > 2 else 0, width])
-        if not self.document_header.assistant_toggle.isChecked():
-            self.document_header.assistant_toggle.setChecked(True)
-        return panel
+
+    def _show_assistant_window(self, panel):
+        if self.assistant_window is None:
+            from llm_panel import AssistantWindow
+            self.assistant_window = AssistantWindow(self)
+            self.assistant_window.closed.connect(self._assistant_window_closed)
+            geometry = self.settings.value('ai/window_geometry')
+            if not geometry or not self.assistant_window.restoreGeometry(geometry):
+                self.assistant_window.resize(440, max(560, self.height() - 80))
+        if panel.parent() is not self.assistant_window:
+            self.assistant_window.hold(panel)
+        panel.placed(True)
+        self.assistant_pane.hide()
+        self.assistant_window.show()
+        self.assistant_window.raise_()
+        self.assistant_window.activateWindow()
+
+    def pop_out_assistant(self):
+        """The Assistant in a window of its own; the header toggle still shows and hides it."""
+        self.settings.setValue('ai/popped_out', True)
+        return self.show_assistant()
+
+    def dock_assistant(self):
+        """The Assistant back beside the document."""
+        self.settings.setValue('ai/popped_out', False)
+        return self.show_assistant()
+
+    def _assistant_window_closed(self):
+        """Closing the popped-out window hides the assistant; it reopens in its window."""
+        self.settings.setValue('ai/window_geometry', self.assistant_window.saveGeometry())
+        self.document_header.assistant_toggle.setChecked(False)
 
     def _toggle_assistant(self, shown):
         if shown:
             self.show_assistant()
         else:
             self.assistant_pane.hide()
+            if self.assistant_window is not None and self.assistant_window.isVisible():
+                self.settings.setValue('ai/window_geometry', self.assistant_window.saveGeometry())
+                self.assistant_window.hide()
 
     def open_ai_settings(self):
         """Preferences → AI assistant…: sign in, the model, what it sees; keys under Advanced."""
@@ -4862,6 +4912,8 @@ class MainWindow(QMainWindow):
             if self.assistant_panel is not None and self.assistant_panel.running():
                 self.assistant_panel.stop()      # the run's thread holds this window
                 self.assistant_panel.wait(30)
+            if self.assistant_window is not None:
+                self.assistant_window.hide()     # a child window does not close with this one
             event.accept()
         else:
             event.ignore()

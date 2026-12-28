@@ -25,6 +25,13 @@ from llmfakes import FakeServer
 TOKEN = 'oauth-access-token-abcdef123456'
 
 
+def jwt(claims):
+    """An unsigned JWT carrying ``claims``, as OpenAI's id token carries them."""
+    def part(value):
+        return base64.urlsafe_b64encode(json.dumps(value).encode()).decode().rstrip('=')
+    return f'{part({"alg": "none"})}.{part(claims)}.signature'
+
+
 class _FakeKeyring:
     """A system keychain, for the machines that have one."""
 
@@ -473,9 +480,10 @@ class StoreTests(SignInTestCase):
             self.assertIn('no token', str(caught.exception))
         self.assertEqual(llm.find_tokens('anthropic'), (None, ''))
 
-    def test_summit_offers_claudes_sign_in_and_lists_chatgpts_as_not_working(self):
+    def test_summit_offers_claudes_and_chatgpts_sign_ins(self):
         self.assertIs(llm.signs_in('anthropic'), True)
-        self.assertIs(llm.signs_in('openai'), False)
+        self.assertIs(llm.signs_in('openai'), True)
+        self.assertEqual([offer.preset for offer in llm.sign_ins()], ['anthropic', 'openai'])
         self.assertIs(llm.signs_in('ollama'), False)
         self.assertIsNone(llm.oauth_for('ollama'))
         # Claude's own numbers, as a working client sends them: the code comes back on
@@ -492,8 +500,27 @@ class StoreTests(SignInTestCase):
                                          'user:mcp_servers', 'user:file_upload'))
         self.assertEqual(claude.headers['anthropic-beta'], 'oauth-2025-04-20')
         self.assertIn('Claude Code', claude.system_prefix)
-        self.assertIs(llm.oauth_for('openai').works, False)
-        self.assertIn('Responses API', llm.oauth_for('openai').note)
+        # ChatGPT's, as the Codex CLI sends them: the browser comes back to localhost:1455.
+        chatgpt = llm.oauth_for('openai')
+        self.assertEqual(chatgpt.client_id, 'app_EMoamEEZ73f0CkXaXp7hrann')
+        self.assertEqual(chatgpt.redirect, 'http://localhost:1455/auth/callback')
+        self.assertIs(chatgpt.listens, True)
+        self.assertEqual(chatgpt.base_url, 'https://chatgpt.com/backend-api/codex')
+        self.assertEqual(chatgpt.adapter, 'codex')
+        self.assertEqual(chatgpt.headers, {'originator': 'codex_cli_rs'})
+
+    def test_chatgpts_authorize_url_carries_what_codex_sends(self):
+        attempt = llm.start_sign_in('openai', open_browser=False, port=0)
+        self.addCleanup(attempt.cancel)
+        self.assertIs(attempt.listens, True, 'the browser comes back to Summit itself')
+        query = parse_qs(urlsplit(attempt.url).query)
+        self.assertEqual(query['client_id'], ['app_EMoamEEZ73f0CkXaXp7hrann'])
+        self.assertEqual(query['scope'], ['openid profile email offline_access'])
+        self.assertEqual(query['id_token_add_organizations'], ['true'])
+        self.assertEqual(query['codex_cli_simplified_flow'], ['true'])
+        self.assertEqual(query['originator'], ['codex_cli_rs'])
+        self.assertNotIn('code', query, 'no code to paste: the callback carries it')
+        self.assertEqual(query['redirect_uri'], [attempt.redirect])
 
     def test_claudes_authorize_url_carries_what_the_provider_expects(self):
         attempt = llm.start_sign_in('anthropic', open_browser=False)
@@ -517,13 +544,35 @@ class StoreTests(SignInTestCase):
         self.assertIn('Ollama', message)
         self.assertIn('use an API key', message)
         self.assertIn('anthropic', message)
-        self.assertNotIn('openai', message)  # listed, but it does not work
+        self.assertIn('openai', message)
+
+    def test_chatgpts_tokens_say_which_account_a_request_must_name(self):
+        claims = {'email': 'casey@example.com',
+                  'https://api.openai.com/auth': {'chatgpt_account_id': 'acct-123', 'chatgpt_plan_type': 'plus'}}
+        self.server.add_json({'access_token': TOKEN, 'refresh_token': 'refresh-me', 'expires_in': 3600,
+                              'id_token': jwt(claims)})
+        sign_in = self.start(llm.OAuth('openai', 'Sign in with ChatGPT (test)', client_id='app_test',
+                                       authorize_url='https://example.invalid/authorize',
+                                       token_url=self.server.url + '/token', account_header='chatgpt-account-id'))
+        self.callback(sign_in, f'code=the-code&state={sign_in.state}')
+        who = sign_in.wait(5)
+        self.assertEqual(who['account'], 'casey@example.com')
+        tokens, _where = llm.find_tokens('openai')
+        self.addCleanup(llm.forget_tokens, 'openai')
+        self.assertEqual(tokens['account_id'], 'acct-123')
+
+    def test_a_token_that_is_not_a_jwt_has_no_claims(self):
+        for token in (None, '', 'opaque', 'a.!!!.c', 'a.' + jwt(['not', 'a', 'dict']).split('.')[1] + '.c'):
+            with self.subTest(token=token):
+                self.assertEqual(llm._jwt_claims(token), {})
 
     def test_a_sign_in_summit_cannot_use_yet_is_refused_with_its_note(self):
-        with self.assertRaises(llm.ProviderError) as caught:
+        unusable = llm.OAuth('openai', 'Sign in (test)', client_id='x', authorize_url='https://example.invalid/a',
+                             token_url='https://example.invalid/t', works=False, note='Not yet: use a key.')
+        with patch.dict(llm.OAUTH, {'openai': unusable}), self.assertRaises(llm.ProviderError) as caught:
             llm.start_sign_in('openai')
         self.assertEqual(caught.exception.kind, 'config')
-        self.assertEqual(str(caught.exception), llm.OAUTH['openai'].note)
+        self.assertEqual(str(caught.exception), 'Not yet: use a key.')
         self.assertEqual(llm.find_tokens('openai'), (None, ''))
 
 
@@ -650,12 +699,18 @@ class SignedInProviderTests(SignInTestCase):
         self.assertEqual(caught.exception.kind, 'auth')
         self.assertIn('Sign in with Claude', str(caught.exception))
 
-    def test_a_sign_in_summit_cannot_speak_to_is_refused_even_with_a_token(self):
-        self.keep('openai')
-        with self.assertRaises(llm.ProviderError) as caught:
-            llm.make_provider('openai', 'gpt-5', base_url=self.server.url + '/v1', auth='sign-in')
-        self.assertEqual(caught.exception.kind, 'config')
-        self.assertEqual(str(caught.exception), llm.OAUTH['openai'].note)
+    def test_a_chatgpt_sign_in_speaks_codex_and_names_the_account(self):
+        self.keep('openai', account='casey@example.com', account_id='acct-123')
+        provider = llm.make_provider('openai', 'gpt-5.5', auth='sign-in')
+        self.assertIsInstance(provider, llm.CodexProvider)
+        self.assertEqual(provider.base_url, 'https://chatgpt.com/backend-api/codex')
+        self.assertEqual(provider.describe()['auth'], 'sign-in')
+        headers = provider._headers()
+        self.assertEqual(headers['Authorization'], f'Bearer {TOKEN}')
+        self.assertEqual(headers['chatgpt-account-id'], 'acct-123', 'the id, never the e-mail')
+        self.assertEqual(headers['originator'], 'codex_cli_rs')
+        # A key still speaks Chat Completions to the API.
+        self.assertIsInstance(llm.make_provider('openai', 'gpt-5.5', key='k'), llm.OpenAIProvider)
 
     def test_auth_must_be_one_of_the_three_ways(self):
         with self.assertRaises(llm.ProviderError) as caught:

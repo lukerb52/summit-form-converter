@@ -682,8 +682,8 @@ llama.cpp, vLLM, LocalAI and Jan run on your computer and send nothing away; Ope
 Anthropic, OpenRouter, Gemini, Groq, Mistral, DeepSeek, xAI, Together and Azure are
 cloud services and are used only after you agree to what each document would send.
 Keys come from your environment or the system keychain, never from Summit's settings
-file. (A ChatGPT sign-in is recognised but cannot drive Summit yet — its token is for
-a different API — so OpenAI needs a key.)
+file. (Claude Pro/Max and ChatGPT plans can also be signed into instead of using a
+key; see `AUTOMATION.md`.)
 
 The same model can work unattended from the command line:
 

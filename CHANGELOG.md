@@ -25,6 +25,12 @@ file format, no pack API and no command line.
   never go; the document is named only while **Include the document's name** is
   ticked; keys and sign-ins are never read. The same reporter is one click away as a
   blue **Report a problem** button at the right end of the menu bar.
+- **Sign in with ChatGPT.** A ChatGPT plan can now drive the assistant without an
+  API key, like a Claude subscription: AI settings → **Sign in with ChatGPT** opens
+  your browser, which comes back to Summit by itself. Summit talks to ChatGPT's Codex
+  service the way the Codex CLI does, so use counts against your plan's Codex limits.
+- **Exported files show in the Assistant chat**, with **Open**, **Show in folder** and
+  **Copy path**, and the Assistant can **Pop out** into a window of its own.
 
 ## [1.0.0] — 2026-12-22
 

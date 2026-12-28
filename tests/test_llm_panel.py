@@ -410,6 +410,36 @@ class GateTests(PanelTestCase):
         self.assertTrue((self.out / 'fine.json').is_file())
         self.assertIn('Wrote', self.cards()[-1][2])
 
+    def test_a_written_file_shows_as_a_card_that_opens_it(self):
+        self.asking(prompter.Button.Yes)
+        self.scripted([call('export', format='json', path='fine.json'), 'Written.'])
+        self.ask('Export the table.')
+
+        card = self.card_of('file')
+        self.assertIsInstance(card, llm_panel.FileCard)
+        self.assertEqual(card.title.text(), 'Exported · fine.json')
+        self.assertEqual(card.path, self.out / 'fine.json')
+        self.assertIn(str(self.out), labels(card))
+        for text in ('Open', 'Show in folder', 'Copy path'):
+            self.assertIsNotNone(button(card, text), text)
+        with patch.object(llm_panel.filetools, 'open_file') as opened:
+            button(card, 'Open').click()
+        opened.assert_called_once_with(str(self.out / 'fine.json'))
+        with patch.object(llm_panel.QDesktopServices, 'openUrl', return_value=True) as shown:
+            button(card, 'Show in folder').click()
+        self.assertEqual(shown.call_args[0][0].toLocalFile(), str(self.out))
+        button(card, 'Copy path').click()
+        self.assertEqual(QApplication.clipboard().text(), str(self.out / 'fine.json'))
+
+        (self.out / 'fine.json').unlink()
+        with patch.object(llm_panel.filetools, 'open_file') as opened:
+            self.assertFalse(card.open())
+        opened.assert_not_called()
+        self.assertIn('not there any more', card.outcome.text())
+        with prompter.automated({}), patch.object(llm_panel.filetools, 'open_file') as opened:
+            self.assertFalse(card.open(), 'automation never opens a file on the desktop')
+        opened.assert_not_called()
+
     def test_replacing_an_existing_file_asks_and_a_no_keeps_it(self):
         self.panel.mode_box.setCurrentIndex(self.panel.mode_box.findData('autopilot'))
         self.out.mkdir(parents=True)
@@ -548,6 +578,29 @@ class WiringTests(PanelTestCase):
         toggle.setChecked(True)
         self.assertFalse(self.window.assistant_pane.isHidden())
         self.assertIs(self.window.ensure_assistant(), self.panel, 'the panel is made once')
+
+    def test_the_panel_pops_out_into_its_own_window_and_docks_again(self):
+        self.addCleanup(self.window.dock_assistant)
+        toggle = self.window.document_header.assistant_toggle
+        button(self.panel, 'Pop out').click()
+        popped = self.window.assistant_window
+        self.assertIs(self.panel.parent(), popped)
+        self.assertTrue(popped.isWindow() and popped.isVisible())
+        self.assertTrue(self.window.assistant_pane.isHidden())
+        self.assertEqual(self.panel.pop_button.text(), 'Dock')
+
+        popped.close()
+        self.assertFalse(toggle.isChecked(), 'closing the window hides the assistant')
+        toggle.setChecked(True)
+        self.assertTrue(popped.isVisible(), 'it reopens in its own window')
+        self.assertTrue(self.window.assistant_pane.isHidden())
+
+        button(self.panel, 'Dock').click()
+        self.assertIs(self.panel.parent(), self.window.assistant_pane)
+        self.assertFalse(popped.isVisible())
+        self.assertFalse(self.window.assistant_pane.isHidden())
+        self.assertEqual(self.panel.pop_button.text(), 'Pop out')
+        self.assertTrue(toggle.isChecked())
 
     def test_the_policy_never_runs_nothing(self):
         asked = self.recorder()
@@ -866,14 +919,15 @@ class SignInFirstTests(unittest.TestCase):
         self.assertEqual([setting(self.settings, name) for name in ('provider', 'model')],
                          ['anthropic', llm_panel.FIRST_MODEL['anthropic']])
 
-    def test_a_sign_in_summit_cannot_use_is_explained_not_offered(self):
+    def test_chatgpts_sign_in_is_offered_like_claudes(self):
         dialog = self.dialog()
         dialog.sign_in_box.setCurrentIndex(dialog.sign_in_box.findData('openai'))
-        self.assertIn('not yet', dialog.sign_in_box.currentText())
-        self.assertFalse(dialog.sign_in_button.isEnabled(), 'it cannot drive Summit yet')
+        self.assertNotIn('not yet', dialog.sign_in_box.currentText())
+        self.assertTrue(dialog.sign_in_button.isEnabled())
+        self.assertEqual(dialog.sign_in_button.text(), 'Sign in with ChatGPT')
         self.assertEqual(dialog.sign_in_note.text(), llm.OAUTH['openai'].note)
         dialog.provider_box.setCurrentIndex(dialog.provider_box.findData('openai'))
-        self.assertIn('API key for OpenAI', dialog.advanced_note.text())
+        self.assertNotIn('API key for OpenAI', dialog.advanced_note.text())
 
     def test_a_sign_in_that_is_kept_shows_who_and_where(self):
         signed = {'provider': 'anthropic', 'where': 'the system keychain', 'account': 'april',

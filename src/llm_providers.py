@@ -7,6 +7,8 @@ Summit keeps one message format and speaks each wire protocol through an adapter
              DeepSeek, xAI, Together; LM Studio, llama.cpp with --jinja, vLLM, LocalAI,
              Jan, Ollama's /v1).
   anthropic  POST {base}/v1/messages with tool_use and tool_result blocks, streamed (SSE).
+  codex      POST {base}/responses (OpenAI's Responses API) on ChatGPT's Codex backend,
+             streamed (SSE): what a "Sign in with ChatGPT" token can call.
   ollama     POST {base}/api/chat with tools, streamed (NDJSON). Native, so Summit sets
              the context window (options.num_ctx): Ollama's default is too small for the
              tool definitions plus a sheet, and /v1 cannot change it per request.
@@ -271,6 +273,8 @@ class OAuth:
     system_prefix: str = ''        # a line a signed-in request's system prompt must open with
     note: str = ''                 # what a person should know before signing in
     works: bool = True             # False: the sign-in exists but Summit cannot use it yet
+    authorize_extra: dict = field(default_factory=dict)  # more query parameters for the authorize page
+    adapter: str = ''              # the wire protocol a signed-in request speaks, when not the key's
 
     @property
     def redirect(self):
@@ -322,10 +326,18 @@ OAUTH = {
         scopes=('openid', 'profile', 'email', 'offline_access'),
         port=1455, path='/auth/callback',
         base_url='https://chatgpt.com/backend-api/codex', account_header='chatgpt-account-id',
-        works=False,
-        note='A ChatGPT sign-in gives a token for the Codex backend, which speaks the '
-             'Responses API. Summit speaks Chat Completions, so this sign-in cannot drive '
-             'it yet: use an API key for OpenAI.'),
+        # What the Codex CLI sends (github.com/openai/codex, codex-rs/login/src/server.rs
+        # and auth/default_client.rs): the account id comes inside the id token, and the
+        # backend only serves the client it knows as the originator.
+        authorize_extra={'id_token_add_organizations': 'true', 'codex_cli_simplified_flow': 'true',
+                         'originator': 'codex_cli_rs'},
+        headers={'originator': 'codex_cli_rs'},
+        adapter='codex',
+        note='Signs in to your own ChatGPT plan (Plus, Pro, Business, Edu or Enterprise) in '
+             'your browser, the way the Codex CLI does; the browser comes back to Summit by '
+             'itself. Summit keeps the token like a key and never sees your password. Use '
+             'counts against your plan\'s Codex limits. Check your plan\'s terms before using '
+             'it for work.'),
 }
 
 
@@ -558,6 +570,7 @@ class SignIn:
         parameters['state'] = self.state
         parameters['code_challenge'] = challenge
         parameters['code_challenge_method'] = 'S256'
+        parameters.update(oauth.authorize_extra)
         if oauth.paste:
             parameters['code'] = 'true'
         # %20 for the spaces between scopes, not '+': that is what a working client
@@ -704,9 +717,27 @@ def _exchange(oauth, body):
     account = answer.get('account') or answer.get('organization') or {}
     if isinstance(account, dict):
         account = account.get('email_address') or account.get('name') or account.get('uuid') or ''
+    # OpenAI says who signed in inside its tokens (JWTs): the e-mail, and the ChatGPT
+    # account a Codex request must name (``account_header``).
+    for claims in (_jwt_claims(answer.get('id_token')), _jwt_claims(answer['access_token'])):
+        chatgpt = claims.get('https://api.openai.com/auth') or {}
+        if isinstance(chatgpt, dict) and chatgpt.get('chatgpt_account_id') and 'account_id' not in tokens:
+            tokens['account_id'] = str(chatgpt['chatgpt_account_id'])
+        profile = claims.get('https://api.openai.com/profile') or {}
+        account = account or claims.get('email') or (profile.get('email') if isinstance(profile, dict) else '')
     if account:
         tokens['account'] = str(account)
     return tokens
+
+
+def _jwt_claims(token):
+    """The claims of a JWT, unchecked (only to read who it belongs to), or {}."""
+    try:
+        payload = str(token or '').split('.')[1]
+        value = json.loads(base64.urlsafe_b64decode(payload + '=' * (-len(payload) % 4)))
+    except (IndexError, ValueError, TypeError):
+        return {}
+    return value if isinstance(value, dict) else {}
 
 
 def access_token(preset_id, *, refresh=True):
@@ -725,6 +756,8 @@ def access_token(preset_id, *, refresh=True):
         fresh = _exchange(chosen, {'grant_type': 'refresh_token',
                                    'refresh_token': tokens['refresh_token']})
         fresh.setdefault('account', tokens.get('account', ''))
+        if tokens.get('account_id'):
+            fresh.setdefault('account_id', tokens['account_id'])
         _, where = find_tokens(preset_id)
         # A refreshed token goes back where the old one was kept, so staying signed in
         # survives the refresh as well as the restart.
@@ -1220,8 +1253,8 @@ class Provider:
             oauth = OAUTH.get(self.preset.id)
             extra = dict(oauth.headers) if oauth else {}
             tokens, _ = find_tokens(self.preset.id)
-            if oauth and oauth.account_header and (tokens or {}).get('account'):
-                extra[oauth.account_header] = tokens['account']
+            if oauth and oauth.account_header and (tokens or {}).get('account_id'):
+                extra[oauth.account_header] = tokens['account_id']
             return {'Authorization': f'Bearer {token}', **extra}
         if not self.key:
             return {}
@@ -1668,7 +1701,181 @@ class OllamaProvider(Provider):
         return found
 
 
-ADAPTERS = {'openai': OpenAIProvider, 'anthropic': AnthropicProvider, 'ollama': OllamaProvider}
+CODEX_CLIENT_VERSION = '0.124.0'   # the Codex version Summit's requests match, for /models
+
+
+class CodexProvider(Provider):
+    """OpenAI's Responses API on ChatGPT's Codex backend, for a ChatGPT sign-in.
+
+    The backend takes what the Codex CLI sends: ``instructions`` for the system prompt,
+    ``input`` items, ``store: false`` (nothing is kept on OpenAI's side, so every
+    request carries the whole conversation) and a streamed reply; it refuses
+    ``max_output_tokens``. Models come from ``/models?client_version=``, and only
+    those that call ordinary function tools are offered.
+    """
+    adapter = 'codex'
+
+    def __init__(self, *args, **options):
+        super().__init__(*args, **options)
+        self.conversation = secrets.token_hex(16)   # prompt caching across one run's requests
+        self._catalogue = None
+
+    def _headers(self):
+        return {**self._auth(), 'OpenAI-Beta': 'responses=experimental', 'session_id': self.conversation,
+                'Accept': 'text/event-stream', **self.headers}
+
+    @staticmethod
+    def _content(parts, kind='input'):
+        content = []
+        for part in parts:
+            if part.get('type') == 'image' and kind == 'input':
+                content.append({'type': 'input_image', 'detail': 'auto',
+                                'image_url': f'data:{part["mime"]};base64,{part["data"]}'})
+            elif part.get('type') == 'text' and part.get('text'):
+                content.append({'type': f'{kind}_text', 'text': part['text']})
+        return content
+
+    def _input(self, messages):
+        items = []
+        for message in messages:
+            role = message['role']
+            if role == 'assistant':
+                said = self._content(message.get('content') or (), 'output')
+                if said:
+                    items.append({'type': 'message', 'role': 'assistant', 'content': said})
+                for call in message.get('tool_calls') or ():
+                    items.append({'type': 'function_call', 'call_id': call['id'], 'name': call['name'],
+                                  'arguments': json.dumps(call['arguments'], ensure_ascii=False)})
+            elif role == 'tool':
+                pictures = []
+                for result in message['results']:
+                    items.append({'type': 'function_call_output', 'call_id': result['id'],
+                                  'output': _joined(result.get('content', ())) or '(no output)'})
+                    images = [part for part in result.get('content', ()) if part.get('type') == 'image']
+                    if images:  # an output carries text only: the images follow as the user's
+                        pictures += [text(f'Images from {result["name"]} ({result["id"]}):'), *images]
+                if pictures:
+                    items.append({'type': 'message', 'role': 'user', 'content': self._content(pictures)})
+            else:
+                content = self._content(message.get('content') or ())
+                if content:
+                    items.append({'type': 'message', 'role': 'user', 'content': content})
+        return items
+
+    def _body(self, system, messages, tools, _max_tokens):
+        body = {'model': self.model, 'instructions': system or '', 'input': self._input(messages),
+                'tools': [{'type': 'function', 'name': tool['name'], 'description': tool['description'],
+                           'parameters': tool['parameters'], 'strict': False} for tool in tools],
+                'tool_choice': 'auto', 'parallel_tool_calls': True, 'store': False, 'stream': True,
+                'include': [], 'prompt_cache_key': self.conversation}
+        return body
+
+    def _complete(self, system, messages, tools, max_tokens, on_text, cancel):
+        url = self._url('/responses')
+        host = urlsplit(url).netloc
+        response = self.http.open('POST', url, self._headers(), self._body(system, messages, tools, max_tokens),
+                                  cancel=cancel)
+        try:
+            if _is_json(response):  # the server did not stream
+                return self._whole(_loads(response.read(), host))
+            pieces, calls, stop, usage = [], [], '', Usage()
+            for event, data in _sse(_lines(response, cancel, host)):
+                if data.strip() == '[DONE]':
+                    break
+                chunk = _loads(data, host)
+                kind = chunk.get('type') or event
+                if kind == 'response.output_text.delta':
+                    piece = chunk.get('delta')
+                    if isinstance(piece, str) and piece:
+                        pieces.append(piece)
+                        on_text(piece)
+                elif kind == 'response.output_item.done':
+                    item = chunk.get('item') or {}
+                    if item.get('type') == 'function_call':
+                        calls.append(_codex_call(item))
+                    elif item.get('type') == 'message' and not pieces:
+                        said = _codex_text(item)    # a reply that came whole instead of in deltas
+                        if said:
+                            pieces.append(said)
+                            on_text(said)
+                elif kind in ('response.completed', 'response.done', 'response.incomplete'):
+                    finished = chunk.get('response') or {}
+                    usage = _codex_usage(finished.get('usage') or {})
+                    stop = _codex_stop(finished)
+                    break
+                elif kind in ('response.failed', 'error'):
+                    problem = (chunk.get('response') or {}).get('error') or chunk.get('error') or chunk
+                    message = _error_message(json.dumps({'error': problem}))
+                    raise ProviderError(self.http.scrub(f'{host} stopped: {message}'),
+                                        kind='server' if 'overload' in message or 'server_error' in json.dumps(problem)
+                                        else _classify(400, message))
+        finally:
+            self.http.release(response)
+        found = _calls(calls)
+        return Reply(''.join(pieces), found, _stop(stop, found), usage)
+
+    def _whole(self, data):
+        output = data.get('output') or ()
+        found = _calls(_codex_call(item) for item in output if item.get('type') == 'function_call')
+        said = ''.join(_codex_text(item) for item in output if item.get('type') == 'message')
+        return Reply(said, found, _stop(_codex_stop(data), found), _codex_usage(data.get('usage') or {}))
+
+    def _models(self, cancel=None):
+        if self._catalogue is None:
+            data = self.http.json('GET', self._url(f'/models?client_version={CODEX_CLIENT_VERSION}'),
+                                  {**self._auth(), **self.headers}, cancel=cancel, timeout=30)
+            items = (data or {}).get('models', ()) if isinstance(data, dict) else ()
+            self._catalogue = [item for item in items if isinstance(item, dict) and item.get('slug')]
+        return self._catalogue
+
+    def list_models(self, cancel=None):
+        """The models this plan offers that call function tools (not Codex's code mode)."""
+        usable = [item for item in self._models(cancel) if item.get('visibility', 'list') == 'list'
+                  and item.get('tool_mode') != 'code_mode_only']
+        return sorted(str(item['slug']) for item in usable)
+
+    def capabilities(self, cancel=None):
+        try:
+            models = self._models(cancel)
+        except ProviderError as error:
+            if error.kind == 'cancelled':
+                raise
+            return {}
+        chosen = next((item for item in models if item['slug'] == self.model), None)
+        if chosen is None:
+            return {}
+        found = {'tools': chosen.get('tool_mode') != 'code_mode_only'}
+        if isinstance(chosen.get('input_modalities'), list):
+            found['images'] = 'image' in chosen['input_modalities']
+        if isinstance(chosen.get('context_window'), int):
+            found['context'] = chosen['context_window']
+        return found
+
+
+def _codex_call(item):
+    return {'id': item.get('call_id') or item.get('id'), 'name': item.get('name'), 'arguments': item.get('arguments')}
+
+
+def _codex_text(item):
+    return ''.join(part.get('text') or '' for part in item.get('content') or ()
+                   if part.get('type') in ('output_text', 'text'))
+
+
+def _codex_stop(response):
+    reason = (response.get('incomplete_details') or {}).get('reason') or ''
+    if response.get('status') == 'incomplete' or reason:
+        return 'length' if reason == 'max_output_tokens' else 'refused' if reason == 'content_filter' else reason
+    return 'stop'
+
+
+def _codex_usage(usage):
+    details = usage.get('input_tokens_details') or {}
+    return Usage(int(usage.get('input_tokens') or 0), int(usage.get('output_tokens') or 0),
+                 int(details.get('cached_tokens') or 0))
+
+
+ADAPTERS = {'openai': OpenAIProvider, 'anthropic': AnthropicProvider, 'ollama': OllamaProvider,
+            'codex': CodexProvider}
 
 
 # -- json-text: tool calls for models without them --------------------------------------
@@ -1949,7 +2156,9 @@ def make_provider(preset='ollama', model='', *, base_url=None, key=None, headers
         raise ProviderError(f'{chosen.name} needs an API key: set {where}, keep one in the system '
                             f'keychain{sign_in}.',
                             kind='auth')
-    provider = ADAPTERS[chosen.adapter](chosen, model, base_url=base_url,
+    oauth = OAUTH.get(preset)
+    adapter = oauth.adapter if use_sign_in and oauth and oauth.adapter else chosen.adapter
+    provider = ADAPTERS[adapter](chosen, model, base_url=base_url,
                                         key=None if use_sign_in else key, headers=headers,
                                         context=context, timeout=timeout, retries=retries,
                                         signed_in=use_sign_in)

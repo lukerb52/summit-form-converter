@@ -268,6 +268,114 @@ class AnthropicTests(ServerTestCase):
         self.assertEqual(len(self.server.requests), 1)
 
 
+class CodexTests(ServerTestCase):
+    """The Responses API on ChatGPT's Codex backend, as a ChatGPT sign-in speaks it."""
+
+    def codex(self, model='gpt-5.5'):
+        llm.store_tokens('openai', {'access_token': 'chatgpt-token-123456', 'account_id': 'acct-1',
+                                    'expires_at': time.time() + 3600})
+        return llm.make_provider('openai', model, base_url=self.server.url + '/backend-api/codex',
+                                 auth='sign-in')
+
+    def test_text_and_a_tool_call_stream_in_and_the_request_is_codexs(self):
+        self.server.add(sse(
+            ('response.created', {'type': 'response.created', 'response': {'id': 'r1'}}),
+            {'type': 'response.output_text.delta', 'delta': 'Reading '},
+            {'type': 'response.output_text.delta', 'delta': 'the sheet.'},
+            {'type': 'response.output_item.added', 'item': {'type': 'function_call', 'call_id': 'call_a',
+                                                             'name': 'read_sheet', 'arguments': ''}},
+            {'type': 'response.function_call_arguments.delta', 'delta': '{"sheet": '},
+            {'type': 'response.output_item.done', 'item': {'type': 'function_call', 'id': 'fc_1', 'call_id': 'call_a',
+                                                            'name': 'read_sheet', 'arguments': '{"sheet": "Tallies"}'}},
+            {'type': 'response.completed', 'response': {'status': 'completed', 'usage': {
+                'input_tokens': 40, 'output_tokens': 9, 'input_tokens_details': {'cached_tokens': 30}}}}))
+        heard = []
+        reply = self.codex().complete('Be careful.', [llm.user('Check the totals.')], [READ_SHEET],
+                                      on_text=heard.append)
+
+        self.assertEqual(heard, ['Reading ', 'the sheet.'])
+        self.assertEqual(reply.text, 'Reading the sheet.')
+        self.assertEqual([(call.id, call.name, call.arguments) for call in reply.tool_calls],
+                         [('call_a', 'read_sheet', {'sheet': 'Tallies'})])
+        self.assertEqual(reply.stop, 'tools')
+        self.assertEqual((reply.usage.input, reply.usage.output, reply.usage.cached), (40, 9, 30))
+
+        request = self.server.requests[0]
+        self.assertEqual(request['path'], '/backend-api/codex/responses')
+        self.assertEqual(self.headers['authorization'], 'Bearer chatgpt-token-123456')
+        self.assertEqual(self.headers['chatgpt-account-id'], 'acct-1')
+        self.assertEqual(self.headers['originator'], 'codex_cli_rs')
+        self.assertEqual(self.body['instructions'], 'Be careful.')
+        self.assertIs(self.body['store'], False)
+        self.assertIs(self.body['stream'], True)
+        self.assertNotIn('max_output_tokens', self.body, 'the Codex backend refuses it')
+        self.assertEqual(self.body['input'], [{'type': 'message', 'role': 'user',
+                                               'content': [{'type': 'input_text', 'text': 'Check the totals.'}]}])
+        self.assertEqual(self.body['tools'], [{'type': 'function', 'name': 'read_sheet',
+                                               'description': 'Read a sheet.',
+                                               'parameters': READ_SHEET['parameters'], 'strict': False}])
+
+    def test_the_whole_conversation_goes_back_as_items_with_the_pictures_after_the_output(self):
+        picture = llm.image(llm.probe_png(size=8), 'image/png', width=8, height=8)
+        messages = [llm.user('Check it.'),
+                    {'role': 'assistant', 'content': [llm.text('Looking.')],
+                     'tool_calls': [{'id': 'call_a', 'name': 'read_sheet', 'arguments': {'sheet': 'Tallies'}}]},
+                    {'role': 'tool', 'results': [{'id': 'call_a', 'name': 'read_sheet',
+                                                  'content': [llm.text('100 BF'), picture]}]}]
+        self.server.add(sse({'type': 'response.output_text.delta', 'delta': 'Fine.'},
+                            {'type': 'response.completed', 'response': {'status': 'completed', 'usage': {}}}))
+        reply = self.codex().complete('', messages, [READ_SHEET])
+        self.assertEqual((reply.text, reply.stop), ('Fine.', 'end'))
+
+        items = self.body['input']
+        self.assertEqual([item['type'] for item in items],
+                         ['message', 'message', 'function_call', 'function_call_output', 'message'])
+        self.assertEqual(items[1], {'type': 'message', 'role': 'assistant',
+                                    'content': [{'type': 'output_text', 'text': 'Looking.'}]})
+        self.assertEqual(items[2], {'type': 'function_call', 'call_id': 'call_a', 'name': 'read_sheet',
+                                    'arguments': '{"sheet": "Tallies"}'})
+        self.assertEqual(items[3], {'type': 'function_call_output', 'call_id': 'call_a', 'output': '100 BF'})
+        self.assertEqual(items[4]['role'], 'user')
+        self.assertEqual(items[4]['content'][1]['type'], 'input_image')
+        self.assertTrue(items[4]['content'][1]['image_url'].startswith('data:image/png;base64,'))
+
+    def test_a_reply_cut_short_and_a_failed_response_are_told_apart(self):
+        self.server.add(sse({'type': 'response.output_text.delta', 'delta': 'Half'},
+                            {'type': 'response.incomplete', 'response': {
+                                'status': 'incomplete', 'incomplete_details': {'reason': 'max_output_tokens'}}}))
+        self.assertEqual(self.codex().complete('', [llm.user('Go.')]).stop, 'length')
+
+        self.server.add(sse({'type': 'response.failed', 'response': {
+            'status': 'failed', 'error': {'code': 'usage_limit_reached', 'message': 'You have hit your usage limit.'}}}))
+        with self.assertRaises(llm.ProviderError) as caught:
+            self.codex().complete('', [llm.user('Go.')])
+        self.assertIn('usage limit', str(caught.exception))
+        self.assertNotIn('chatgpt-token-123456', str(caught.exception))
+
+    def test_a_whole_json_reply_is_read_too(self):
+        self.server.add_json({'status': 'completed', 'output': [
+            {'type': 'reasoning', 'summary': []},
+            {'type': 'message', 'role': 'assistant', 'content': [{'type': 'output_text', 'text': 'Done.'}]},
+            {'type': 'function_call', 'call_id': 'call_b', 'name': 'list_checks', 'arguments': '{}'}],
+            'usage': {'input_tokens': 5, 'output_tokens': 2}})
+        reply = self.codex().complete('', [llm.user('Go.')], [LIST_CHECKS])
+        self.assertEqual(reply.text, 'Done.')
+        self.assertEqual([call.name for call in reply.tool_calls], ['list_checks'])
+
+    def test_only_models_that_call_function_tools_are_offered(self):
+        self.server.add_json({'models': [
+            {'slug': 'gpt-6-astra', 'visibility': 'list', 'tool_mode': 'code_mode_only'},
+            {'slug': 'gpt-5.5', 'visibility': 'list', 'tool_mode': None, 'context_window': 272000,
+             'input_modalities': ['text', 'image']},
+            {'slug': 'codex-auto-review', 'visibility': 'hide'}]})
+        provider = self.codex()
+        self.assertEqual(provider.list_models(), ['gpt-5.5'])
+        self.assertIn(f'client_version={llm.CODEX_CLIENT_VERSION}', self.server.requests[0]['path'])
+        self.assertEqual(self.headers['chatgpt-account-id'], 'acct-1')
+        self.assertEqual(provider.capabilities(), {'tools': True, 'images': True, 'context': 272000})
+        self.assertEqual(len(self.server.requests), 1, 'the catalogue is asked for once')
+
+
 class OllamaTests(ServerTestCase):
     def test_ndjson_text_tool_calls_and_counts(self):
         self.server.add(ndjson({'message': {'role': 'assistant', 'content': 'Reading'}},

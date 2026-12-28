@@ -198,8 +198,11 @@ when this machine has one, otherwise in a file only you can read in Summit's own
 log. A signed-in request identifies itself as the client the subscription belongs to, as
 Claude requires.
 Check what your plan allows before using it for work. A
-ChatGPT sign-in is recognised but refused: that token is for the Codex backend, which
-speaks a different API than Summit does, so use an OpenAI API key. Other providers take
+ChatGPT plan (Plus, Pro, Business, Edu or Enterprise) can be signed into the same way
+(`--provider openai --sign-in`): the browser comes back to Summit on
+`localhost:1455` by itself, and Summit then speaks the Codex backend's Responses API,
+as the Codex CLI does. Use counts against the plan's Codex limits; an OpenAI API key
+still goes to the regular API. Other providers take
 a key; a provider of your own can be signed into by adding it to `OAUTH` in
 `llm_providers.py`.
 

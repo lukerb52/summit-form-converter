@@ -454,8 +454,10 @@ class Agent:
         parts = [text(f'{summary}\n{body}'.strip())]
         for picture in pictures:
             parts += [text(picture.label), llm.image(picture)]
+        tool = automation_tools.TOOLS.get(call.name)
+        written = result.get('path') if result.get('ok') and tool is not None and tool.access == 'write' else None
         self._event('tool', step=self.step, name=call.name, ok=bool(result.get('ok')), summary=summary,
-                    proposed=result.get('proposed'), images=len(pictures))
+                    proposed=result.get('proposed'), images=len(pictures), file=written)
         return {'id': call.id, 'name': call.name, 'content': parts, 'error': not result.get('ok'), 'summary': summary}
 
     def _result_chars(self):
@@ -569,6 +571,9 @@ class Agent:
         result = automation_tools.call(self.session, 'save_project', {'path': str(target)})
         if result.get('ok'):
             self.files.append(result['path'])
+            self._event('file', tool='save_project', path=result['path'],
+                        summary=f'The open document had unsaved changes: Summit saved them to '
+                                f'{Path(result["path"]).name} before replacing it.')
         return result
 
     # -- proposals ----------------------------------------------------------------------

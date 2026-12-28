@@ -20,12 +20,13 @@ from __future__ import annotations
 from pathlib import Path
 import threading
 
-from PyQt6.QtCore import Qt, QObject, QThread, QTimer, pyqtSignal
-from PyQt6.QtGui import QFontMetrics, QTextDocument
+from PyQt6.QtCore import Qt, QObject, QThread, QTimer, QUrl, pyqtSignal
+from PyQt6.QtGui import QDesktopServices, QFontMetrics, QTextDocument
 from PyQt6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
                              QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
                              QScrollArea, QSizePolicy, QSpinBox, QVBoxLayout, QWidget)
 
+import filetools
 import llm_agent
 import llm_providers as llm
 import prompter
@@ -40,7 +41,7 @@ STARTERS = ('Check the flagged cells against the PDF',
             'Make the Summit packing list and export it',
             'Find totals that don\'t reconcile')
 # A model to start with once a person has signed in, so signing in is enough to begin.
-FIRST_MODEL = {'anthropic': 'claude-sonnet-4-5', 'openai': 'gpt-5'}
+FIRST_MODEL = {'anthropic': 'claude-sonnet-4-5', 'openai': 'gpt-5.5'}
 # Settings live under ai/…; an API key never does (llm_providers keeps those).
 DEFAULTS = {'provider': 'ollama', 'model': '', 'base_url': '', 'mode': 'propose', 'pdf_view': 'whole',
             'tools': 'auto', 'tool_calls': 'auto', 'max_steps': 0, 'max_minutes': 0, 'max_tokens': 0,
@@ -359,6 +360,68 @@ class ProposalCard(Card):
         self.outcome.setText(text)
 
 
+FILE_TITLES = {'export': 'Exported', 'save_project': 'Saved project'}
+
+
+class FileCard(Card):
+    """A file the assistant wrote outside Summit (an export, a project): where it is,
+    and **Open** / **Show in folder** / **Copy path**, as a person gets after exporting."""
+
+    def __init__(self, tool, path, summary='', parent=None):
+        self.path = Path(path)
+        super().__init__(f'{FILE_TITLES.get(tool, "Wrote a file")} · {self.path.name}',
+                         summary or f'Wrote {self.path.name}.', 'file', parent)
+        self.box.addWidget(_label(str(self.path.parent), 'muted'))
+        buttons = QHBoxLayout()
+        buttons.setSpacing(4)
+        self.open_button = QPushButton('Open')
+        self.open_button.setProperty('primary', True)
+        self.open_button.setToolTip(f'Open {self.path.name} in the application this computer uses for it.')
+        self.open_button.clicked.connect(lambda _checked=False: self.open())
+        self.folder_button = QPushButton('Show in folder')
+        self.folder_button.setToolTip(f'Open {self.path.parent} in the file manager.')
+        self.folder_button.clicked.connect(lambda _checked=False: self.show_folder())
+        self.path_button = QPushButton('Copy path')
+        self.path_button.clicked.connect(lambda _checked=False: self.copy_path())
+        self.outcome = _label('', 'muted')
+        for widget in (self.open_button, self.folder_button, self.path_button):
+            buttons.addWidget(widget)
+        buttons.addWidget(self.outcome, 1)
+        self.box.addLayout(buttons)
+
+    def _missing(self, target):
+        if target.exists():
+            return False
+        self.outcome.setText(f'{target} is not there any more.')
+        return True
+
+    def open(self):
+        """The file in its own application; never under automation, which has no desktop."""
+        if prompter.active() is not None or self._missing(self.path):
+            return False
+        try:
+            filetools.open_file(str(self.path))
+        except (OSError, RuntimeError) as error:
+            self.outcome.setText(f'Could not open it: {error}')
+            return False
+        self.outcome.setText('')
+        return True
+
+    def show_folder(self):
+        folder = self.path.parent
+        if prompter.active() is not None or self._missing(folder):
+            return False
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
+            self.outcome.setText(f'Could not open {folder}.')
+            return False
+        return True
+
+    def copy_path(self):
+        copy_text(str(self.path))
+        self._said(self.path_button, 'Copy path')
+        return str(self.path)
+
+
 # -- the composer --------------------------------------------------------------------------
 
 class Composer(QPlainTextEdit):
@@ -463,6 +526,13 @@ class AssistantPanel(QWidget):
         self.copy_button.clicked.connect(self.copy_chat)
         actions.addWidget(self.copy_button)
         actions.addStretch(1)
+        self.pop_button = QPushButton('Pop out')
+        self.pop_button.setObjectName('cardAction')
+        self.pop_button.setFlat(True)
+        self.pop_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.pop_button.clicked.connect(self._pop)
+        actions.addWidget(self.pop_button)
+        self.placed(False)
         self.settings_button = QPushButton('AI settings…')
         self.settings_button.clicked.connect(self.open_settings)
         actions.addWidget(self.settings_button)
@@ -537,6 +607,19 @@ class AssistantPanel(QWidget):
             self.starters.addWidget(button)
         box.addLayout(self.starters)
         return self.empty
+
+    def placed(self, popped):
+        """Where the panel is now: beside the document, or in a window of its own."""
+        self.popped = bool(popped)
+        self.pop_button.setText('Dock' if popped else 'Pop out')
+        self.pop_button.setToolTip('Put the assistant back beside the document.' if popped else
+                                   'Move the assistant into a window of its own, to place anywhere.')
+
+    def _pop(self):
+        if self.popped:
+            self.window.dock_assistant()
+        else:
+            self.window.pop_out_assistant()
 
     def _show_empty(self):
         """The empty state asks for a sign-in until there is a model, then suggests tasks."""
@@ -808,6 +891,10 @@ class AssistantPanel(QWidget):
                 self.add_card(Card('Assistant', entry['text'], 'assistant'))
             self._streaming = None
             self._show_status(entry)
+        elif kind == 'tool' and entry.get('file'):
+            self.add_card(FileCard(entry['name'], entry['file'], entry.get('summary', '')))
+        elif kind == 'file' and entry.get('path'):
+            self.add_card(FileCard(entry.get('tool', ''), entry['path'], entry.get('summary', '')))
         elif kind == 'tool':
             state = 'proposed' if entry.get('proposed') else '' if entry.get('ok') else 'failed: '
             title = f'{entry["name"]}' + (f' · {state.strip(": ")}' if state else '')
@@ -923,6 +1010,32 @@ class AssistantPanel(QWidget):
                 self.mode_box.setCurrentIndex(index)
         self.refresh_chip()
         return dialog
+
+
+class AssistantWindow(QWidget):
+    """The popped-out Assistant: the same panel in a window of its own.
+
+    It is a child window of Summit's, so it shares the theme, stays above it and goes
+    away with it. Closing it hides the assistant (``closed``); the header toggle opens
+    it again in its window, and **Dock** puts it back beside the document.
+    """
+
+    closed = pyqtSignal()
+
+    def __init__(self, parent):
+        super().__init__(parent, Qt.WindowType.Window)
+        self.setObjectName('assistantWindow')
+        self.setWindowTitle('Summit assistant')
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+
+    def hold(self, panel):
+        self.layout().addWidget(panel)
+        panel.show()
+
+    def closeEvent(self, event):
+        super().closeEvent(event)
+        self.closed.emit()
 
 
 # -- settings dialog -----------------------------------------------------------------------

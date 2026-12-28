@@ -106,7 +106,7 @@ How each product connects:
 
 | Product | Summit's own assistant | An agent app drives Summit (MCP) |
 |---|---|---|
-| ChatGPT / OpenAI | OpenAI API key | Codex CLI, or Codex in the ChatGPT desktop app (local, uses the ChatGPT sign-in). ChatGPT on the web reaches only remote servers: Plugins → Add custom MCP server through OpenAI's Secure MCP Tunnel, depending on plan |
+| ChatGPT / OpenAI | OpenAI API key, or Sign in with ChatGPT (Codex backend) | Codex CLI, or Codex in the ChatGPT desktop app (local, uses the ChatGPT sign-in). ChatGPT on the web reaches only remote servers: Plugins → Add custom MCP server through OpenAI's Secure MCP Tunnel, depending on plan |
 | Claude | Anthropic API key | Claude Desktop, Claude Code (local, use the Claude sign-in) |
 | Ollama | Local URL, no key; nothing leaves the machine | MCP-capable clients that run Ollama models |
 | LM Studio, llama.cpp, vLLM, LocalAI, Jan | OpenAI-compatible local URL | LM Studio and other hosts of MCP servers |

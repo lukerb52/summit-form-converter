@@ -12,7 +12,7 @@ work in *Open items / plan* and move verified outcomes to *Current state*.
 items* below. Delete items that are done; do not leave stale claims. Verify a
 fact before you record it here.
 
-Last updated: 2026-12-16.
+Last updated: 2026-12-28.
 
 ---
 
@@ -99,7 +99,7 @@ For a source run `appinfo.bundle_root()` is the checkout (not `src/`), so bundle
 | `automation_cli.py` | `convert`, `tool`, `tools`, `mcp`, `agent` commands; `main.py` dispatches them before any window (Windows: `summit-cli.exe`) |
 | `llm_providers.py` | Model providers on stdlib `urllib` alone: `openai`, `anthropic`, `ollama` adapters plus the `JsonText` wrapper for models without tool calls; 17 presets, keys (env/keychain/session), OAuth sign-in (`OAUTH`, `sign_ins`, `SignIn`, `access_token`) with its own store (session, OS keychain or `tokens_file()`), SSE streaming, retries, cancel, images, prompt caching, `test_connection`, `locality`, `CLOUD_SENDS` |
 | `llm_agent.py` | The agent loop: `Agent(session, provider, mode='autopilot'|'propose', pdf_view=…)`, the permission gate, proposals (`pending_proposals`/`apply_proposal`/`reject_proposal`), step/time/token limits, stop and steering, page attachment and context fitting, `needs_person` |
-| `llm_panel.py` | The Assistant pane: `AssistantPanel` (a chat window — bubbles with **Copy** / **Copy as Markdown**, rendered Markdown, Enter to send, **New chat**, **Copy chat**, mode switch, streaming, tool and proposal cards, run summary with **Undo run**, steering, starter prompts), `Bridge` (the agent thread's window work marshalled to the GUI thread), `AiSettingsDialog` (sign-in drop-down first; key, provider, address and limits under **Advanced**), `SignInCodeDialog`/`ask_for_code` (the pasted code, link in a copyable box) and the `ai/…` settings helpers |
+| `llm_panel.py` | The Assistant pane: `AssistantPanel` (a chat window — bubbles with **Copy** / **Copy as Markdown**, rendered Markdown, Enter to send, **New chat**, **Copy chat**, mode switch, streaming, tool and proposal cards, file cards with **Open** / **Show in folder**, run summary with **Undo run**, steering, starter prompts, **Pop out** / **Dock**), `AssistantWindow` (the popped-out window), `Bridge` (the agent thread's window work marshalled to the GUI thread), `AiSettingsDialog` (sign-in drop-down first; key, provider, address and limits under **Advanced**), `SignInCodeDialog`/`ask_for_code` (the pasted code, link in a copyable box) and the `ai/…` settings helpers |
 
 ## Running and testing
 
@@ -409,14 +409,24 @@ needs a person). Exit 0 clean, 2 needs review, 1 failed.
   out**, and a line saying ✓ who is signed in, where it is kept and how long is left.
   The pasted code is taken by `SignInCodeDialog` (`ask_for_code`): the link in its own
   read-only box with **Copy link**, so a 400-character authorize URL cannot stretch the
-  window. Only **Claude Pro/Max** is usable today: a ChatGPT sign-in returns a
-  token for the Codex (Responses API) backend, so `OAUTH['openai'].works` is False and it
-  is listed as “not yet” with that explanation rather than half-working. A subscription
+  window. **ChatGPT** works too: `OAUTH['openai']` has Codex's client id, listens on
+  `localhost:1455/auth/callback`, adds Codex's `authorize_extra`
+  (`id_token_add_organizations`, `codex_cli_simplified_flow`, `originator=codex_cli_rs`)
+  and `adapter='codex'`, so `make_provider` builds `CodexProvider` for a signed-in
+  OpenAI (a key still gets `OpenAIProvider`). `_exchange` reads the e-mail and
+  `chatgpt_account_id` from the id token's JWT claims (`_jwt_claims`, unchecked) into
+  `account` / `account_id`; only `account_id` goes in the `chatgpt-account-id` header.
+  `CodexProvider` posts to `{base}/responses` with `instructions`, `input` items,
+  `store: false`, no `max_output_tokens` (the backend refuses it), and `originator`;
+  `list_models` reads `/models?client_version=CODEX_CLIENT_VERSION` and drops
+  `code_mode_only` and hidden models. Built from github.com/openai/codex
+  (`codex-rs/login`, `codex-api`, `models-manager/models.json`); the live backend has
+  not been tried from a test. A subscription
   sign-in is the person's own: Summit never signs in by itself, and the plan's terms are
-  the user's call. `tests/test_sign_in.py` (53) drives the whole flow against a loopback
+  the user's call. `tests/test_sign_in.py` (56) drives the whole flow against a loopback
   server (claude.ai itself answers 403 to anything but a browser, so the live page cannot
   be checked from a test).
-- Tests (no network, no model): `test_llm_providers.py` (55) drives the adapters over a
+- Tests (no network, no model): `test_llm_providers.py` (60) drives the adapters over a
   loopback `FakeServer` from `tests/llmfakes.py`; `test_llm_agent.py` (47) runs the loop
   against a scripted provider; `test_automation_cli.py` adds the `agent` command.
   `tools/ai_eval.py` scores real models on the reference scans against truth read off
@@ -435,6 +445,17 @@ the document header opens a right-hand pane (`llm_panel.AssistantPanel`, a fourt
   (plain text) and **Copy as Markdown** (what was written), the header carries **New
   chat** and **Copy chat**, and the composer sends on Enter (Shift+Enter for a new line)
   and grows to eight lines. `Card.text` is the message; `card.body` is only how it looks.
+- A file the assistant writes (the `export` and `save_project` tools, and the copy saved
+  before replacing an unsaved document) shows as a green `FileCard` (`cardKind="file"`,
+  title `Exported · name` / `Saved project · name`) with **Open** (`filetools.open_file`),
+  **Show in folder** and **Copy path**; neither opener runs under automation
+  (`prompter.active()`) or for a file that is gone. The agent's `tool` event carries
+  `file` for a write tool, and `_save_copy` emits a `file` event.
+- **Pop out** in the panel header moves the panel into `llm_panel.AssistantWindow` (a
+  child window of `MainWindow`, so it shares the theme); **Dock** puts it back.
+  `MainWindow.pop_out_assistant` / `dock_assistant` store `ai/popped_out`, and
+  `show_assistant` and the header toggle follow it. Closing the window unchecks the
+  toggle; its geometry is kept in `ai/window_geometry`.
 - *Ask before changes* shows each change as a proposal card with its dry-run preview
   (`C2: 100 → 101`), its reason and **Apply** / **Reject**; applying is one undo step, and
   the model is told what the person decided. *Autopilot* applies and marks, and the run
@@ -459,8 +480,8 @@ the document header opens a right-hand pane (`llm_panel.AssistantPanel`, a fourt
   automation (`prompter.active()`) or for a hidden window.
 - Settings live under `ai/…`; cloud consent is asked once per provider
   (`llm_providers.CLOUD_SENDS`) and remembered in `ai/consented`.
-- `tests/test_llm_panel.py` (44 tests) drives all of it offscreen with a scripted
-  provider, the chat bubbles and the sign-in-first dialog included.
+- `tests/test_llm_panel.py` (46 tests) drives all of it offscreen with a scripted
+  provider, the chat bubbles, file cards, pop-out and the sign-in-first dialog included.
 
 **Cross-host builds:** `build-linux` and `build-windows` (or the `.cmd` variants
 on Windows) build their target natively or delegate to WSL or Wine. The shared
