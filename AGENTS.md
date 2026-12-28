@@ -614,9 +614,14 @@ The following is committed in `69d0a1e` ("work in progress"):
   and **Help → Report a problem or request a feature…** (`bugreport.py`,
   `MainWindow.report_problem`, `MainWindow._add_report_button` — the same reporter as a
   blue button in the menu bar's top-right corner, `datastudio.add_help_menu` now returns
-  its menu, `tests/test_bugreport.py`). `RELEASE_NOTES.md` describes 1.0.1 and carries
-  the checksums of the Windows installer, the portable Linux archive, the wheel and the
-  source tarball; no Arch `.pkg.tar.zst` was built for 1.0.1.
+  its menu, `tests/test_bugreport.py`). Released 2026-12-24 (tag `v1.0.1`); no Arch
+  `.pkg.tar.zst` was built for it.
+- **1.0.2** (`appinfo.__version__`, `PKGBUILD`, `CHANGELOG.md`, `RELEASE_NOTES.md`):
+  guided conversion, ChatGPT sign-in, the terminal-style chat, File → New, Update. Not
+  yet tagged. `RELEASE_NOTES.md` describes 1.0.2 with an empty Checksums block that
+  `release.sh` fills in the published copy. Its Downloads table and limitations assume
+  a local build (Wine installer, glibc 2.44 archive), as for 1.0.1: the tag-triggered
+  Actions workflows have failed on every tag so far, so `--ci` doesn't work yet.
 
 Content packs in `../sfp_content_packs/packs`: `turman-mercer` (invoice
 summaries), `turman-mercer-packing-list` (bundles + Bundle Tallies, v1.1.0),

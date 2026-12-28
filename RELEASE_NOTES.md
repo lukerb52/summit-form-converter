@@ -1,28 +1,52 @@
-# Summit Form Converter 1.0.1
+# Summit Form Converter 1.0.2
 
 Turn supplier PDFs — including scans — into spreadsheets you can check against the
 printed page. Summit reads the document, lays the values out in tables, marks every
 cell that needs a second pair of eyes, and exports to Excel, PDF, CSV or JSON.
 
-A small release on top of 1.0.0: nothing about the file format, the content pack API or
-the command line has changed, so a 1.0.0 project opens unchanged.
+This release is mostly about the assistant. You can now show it the result you want and
+watch it convert a PDF to match, step by step, and it can run on a ChatGPT plan. As with
+1.0.1, nothing about the file format, the content pack API or the command line has
+changed, so earlier projects open unchanged.
 
-## New in 1.0.1
+## New in 1.0.2
 
-- **Choose several tables at once in the Export step.** Click a table, then
-  shift-click another for the whole run between them (Ctrl-click adds one), and ticking
-  any table in that selection ticks them all. Leaving ten of twelve tables out of an
-  export is now two clicks instead of ten. **Tick** and **Untick** do the same for
-  whatever is selected, and dragging still reorders.
-- **Report a problem or request a feature.** A blue button at the right end of the menu
-  bar, and **Help → Report a problem or request a feature…**. Write what went wrong (or
-  what you would like), read in full what Summit would send, then choose where it goes:
-  a new GitHub issue with the report already written, your own email client, or the
-  clipboard. A picture of the window is saved beside the report so you can attach it.
-  **Summit sends nothing by itself** — no network call, no telemetry. The report carries
-  its own facts (version, install kind, operating system, which OCR tools are present,
-  how many tables and open checks the document has); no cell value ever goes, the
-  document is named only while that box is ticked, and keys and sign-ins are never read.
+- **Guided conversion: make a PDF look like an example you already have.** File →
+  **Guided conversion…**, or **Convert like an example…** on the Import step. Pick the
+  PDF, then a PDF, workbook or CSV laid out the way you want, and add any notes. The
+  assistant works through Import, Organize PDF, Scan options, Edit and Export, and the
+  window moves to each step as it goes. A bar of five steps shows where it is. By
+  default it stops before each step until you press **Continue**, so you can see what it
+  is about to do. The example only sets the layout, and every value comes from your
+  PDF. The example file is never changed.
+- **Sign in with ChatGPT.** A ChatGPT plan (Plus, Pro, Business, Edu or Enterprise) can
+  now run the assistant without an API key, as a Claude subscription already could. In
+  AI settings, choose **Sign in with ChatGPT**. Your browser opens, and it hands back to
+  Summit when you're done. Summit uses ChatGPT's Codex service, so use counts against
+  your plan's Codex limits.
+- **A clearer assistant chat.** Each tool call is one line that spins while it runs,
+  then turns into a tick or a cross. A working line shows what the model is doing, how
+  long it has taken and how many tokens it has used. **Esc** stops it. The model's plan
+  appears as a to-do list. New lines fade in, and the chat follows the newest one unless
+  you scroll up (`SUMMIT_REDUCE_MOTION=1` turns the motion off).
+- **Exported files appear in the chat** with **Open**, **Show in folder** and **Copy
+  path**. **Pop out** moves the assistant into a window of its own, and **Dock** puts it
+  back.
+- **File → New** (Ctrl+N) closes the open document and starts with an empty one. It
+  asks you to save unsaved changes first.
+- **Update**, in the menu bar (also **Help → Check for updates…**), shows the version
+  you have, how Summit was installed, and the latest release on GitHub. If a newer one
+  is out, it shows the release notes and how to update your kind of install, and
+  **Download** opens the right file in your browser. Summit checks only when you open
+  this window, never in the background.
+
+## Fixed in 1.0.2
+
+- A sign-in kept from an earlier session is now used when you open AI settings.
+  Before, the dialog could stay on Ollama with no model, next to “✓ Signed in to
+  Claude”, and **List models** asked a local Ollama instead of Claude.
+- Long messages in the chat now wrap instead of being cut off at the bubble's edge.
+- The summary after a run no longer repeats the answer shown just above it.
 
 `CHANGELOG.md` keeps the running list.
 
@@ -59,16 +83,16 @@ Summit can be driven without its window:
 - **Command line** — `summit-cli convert IN… --out DIR --export xlsx,pdf,csv,json`
   for unattended conversion, plus `tool`, `tools`, `mcp` and `agent`.
 - **MCP server** — Claude Code, Claude Desktop, Codex, Cursor, VS Code and LM Studio
-  can drive Summit's 24 tools themselves over stdio.
+  can drive Summit's 25 tools themselves over stdio.
 - **Assistant panel** — a language model working inside the open document: reading
   pages, checking marked cells against the scan, fixing what OCR misread, exporting.
   *Ask before changes* shows every edit as a proposal with its evidence; *Autopilot*
   applies them, marks each one ✓, and offers **Undo run** for the whole run.
 
 The assistant is optional and off until you set it up. You can **sign in with a Claude
-Pro or Max subscription** instead of pasting an API key, or point Summit at a model on
-your own computer (Ollama, LM Studio, llama.cpp, vLLM, LocalAI, Jan) or at any
-OpenAI-compatible service.
+Pro or Max subscription or a ChatGPT plan** instead of pasting an API key, or point
+Summit at a model on your own computer (Ollama, LM Studio, llama.cpp, vLLM, LocalAI,
+Jan) or at any OpenAI-compatible service.
 
 ## Privacy
 
@@ -78,15 +102,17 @@ OpenAI-compatible service.
 - API keys and sign-in tokens never reach Summit's settings file, your projects, a log
   or a report; they live in the session, your system keychain, or a file only you can
   read, and are scrubbed from every error message.
+- **Update** asks GitHub for the latest release only when you open it. The request
+  sends nothing about you or your documents.
 
 ## Downloads
 
 | File | For |
 |---|---|
-| `SummitFormConverter-1.0.1-setup.exe` | Windows 10/11 x64 (build 17763 or newer) — 228 MB, everything included |
-| `SummitFormConverter-1.0.1-linux-x86_64-glibc2.44.tar.xz` | Linux, portable per-user install |
-| `summit_form_converter-1.0.1-py3-none-any.whl` | Run from source in your own venv |
-| `summit-form-converter-1.0.1.tar.gz` | Corresponding source (what the AUR recipe builds) |
+| `SummitFormConverter-1.0.2-setup.exe` | Windows 10/11 x64 (build 17763 or newer), everything included |
+| `SummitFormConverter-1.0.2-linux-x86_64-glibc2.44.tar.xz` | Linux, portable per-user install |
+| `summit_form_converter-1.0.2-py3-none-any.whl` | Run from source in your own venv |
+| `summit-form-converter-1.0.2.tar.gz` | Corresponding source (what the AUR recipe builds) |
 
 The Windows installer is **per-user by default** and needs no administrator rights;
 run it elevated if you want it for all users. It never takes over your default PDF
@@ -122,9 +148,12 @@ Arch and Artix users: build from the source tarball with the recipe in
   downloads its model only when you ask.
 - Very high scan resolutions (350 DPI and above) can make the table OCR engine emit an
   overlong "word" and fail that page; 300 DPI is the tested default.
-- The assistant's sign-in works with Claude Pro and Max. A ChatGPT sign-in is
-  recognised but refused: its token is for a different API than Summit speaks, so
-  OpenAI needs an API key.
+- Signing in with ChatGPT uses the same service as OpenAI's Codex CLI. That service
+  isn't a published API, so it can change without notice. If it stops working, an
+  OpenAI API key still does.
+- Guided conversion is only as good as the model behind it. A small local model may
+  skip steps or lose track. Keep **Stop before each step** on until you trust it, and
+  check the export as you would any other.
 
 ## Licence
 
@@ -142,10 +171,6 @@ If you redistribute a build, keep the corresponding source as the GPL requires.
 ## Checksums
 
 ```
-7990a700f47397a288072e11f526bf16af059011ac02d0a38d02e7c5aefb7340  SummitFormConverter-1.0.1-setup.exe
-5d1e50cfd818f0d555ff9b1db915f83def4444a796d9b6b52dc1db348617a93f  SummitFormConverter-1.0.1-linux-x86_64-glibc2.44.tar.xz
-4efe9b20a994903bda20827258b9e7fdea159ed1238872d453599fd7b403d0a3  summit_form_converter-1.0.1-py3-none-any.whl
-8c0c17dc7d0f8fb2d28c44039bfe3c3949bb7c36e192fabbc883fc605f6e5476  summit-form-converter-1.0.1.tar.gz
 ```
 
 Rebuild any of them yourself: `sh build-windows`, `sh build-linux`, or the Arch recipe

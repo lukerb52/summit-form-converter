@@ -6,25 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 project uses [semantic versioning](https://semver.org/): a patch release changes no
 file format, no pack API and no command line.
 
-## [1.0.1] — unreleased
+## [1.0.2] — unreleased
 
 ### Added
 
-- **Choose several tables at once in the Export step.** Click a table, then
-  shift-click another for the whole run between them (Ctrl-click adds one), and
-  ticking any table in that selection ticks them all. Leaving ten of twelve tables
-  out of an export is now two clicks instead of ten. **Tick** and **Untick** buttons
-  do the same for whatever is selected, and dragging a selection still reorders it.
-- **Help → Report a problem or request a feature…** Write what went wrong (or what
-  you would like) at the top, see in full what Summit would send, and choose where it
-  goes: a new GitHub issue with the report already written, your own email client, or
-  the clipboard. A picture of the window is saved beside the report so it can be
-  attached, and Summit sends nothing by itself — no network call, no telemetry. What
-  it collects is its own facts: version, install kind, operating system, which OCR
-  tools are present, how many tables and open checks are in the document. Cell values
-  never go; the document is named only while **Include the document's name** is
-  ticked; keys and sign-ins are never read. The same reporter is one click away as a
-  blue **Report a problem** button at the right end of the menu bar.
 - **Sign in with ChatGPT.** A ChatGPT plan can now drive the assistant without an
   API key, like a Claude subscription: AI settings → **Sign in with ChatGPT** opens
   your browser, which comes back to Summit by itself. Summit talks to ChatGPT's Codex
@@ -49,6 +34,34 @@ file format, no pack API and no command line.
   how Summit was installed, and asks GitHub for the latest release. A newer release
   shows its notes and how to update this kind of install; **Download** opens the
   matching file in your browser. Summit checks only when you open the window.
+
+### Fixed
+
+- AI settings now use a sign-in kept from an earlier session. Before, the dialog could
+  stay on Ollama with no model next to “✓ Signed in to Claude”, and **List models**
+  asked a local Ollama instead of Claude.
+- Long messages in the Assistant chat wrap instead of being cut off at the bubble's
+  edge.
+
+## [1.0.1] — 2026-12-24
+
+### Added
+
+- **Choose several tables at once in the Export step.** Click a table, then
+  shift-click another for the whole run between them (Ctrl-click adds one), and
+  ticking any table in that selection ticks them all. Leaving ten of twelve tables
+  out of an export is now two clicks instead of ten. **Tick** and **Untick** buttons
+  do the same for whatever is selected, and dragging a selection still reorders it.
+- **Help → Report a problem or request a feature…** Write what went wrong (or what
+  you would like) at the top, see in full what Summit would send, and choose where it
+  goes: a new GitHub issue with the report already written, your own email client, or
+  the clipboard. A picture of the window is saved beside the report so it can be
+  attached, and Summit sends nothing by itself — no network call, no telemetry. What
+  it collects is its own facts: version, install kind, operating system, which OCR
+  tools are present, how many tables and open checks are in the document. Cell values
+  never go; the document is named only while **Include the document's name** is
+  ticked; keys and sign-ins are never read. The same reporter is one click away as a
+  blue **Report a problem** button at the right end of the menu bar.
 
 ## [1.0.0] — 2026-12-22
 
