@@ -575,9 +575,13 @@ def run_agent(options):
     if options.list_models:
         try:
             _print_json(provider.list_models())
+            new = provider.new_models()
         except llm.ProviderError as error:
             print(error, file=sys.stderr)
             return FAILED
+        if new:
+            print(f'New since this Summit was released, so they may not integrate fully: {", ".join(new)}.',
+                  file=sys.stderr)
         return CLEAN
     if options.test:
         report = llm.test_connection(provider)

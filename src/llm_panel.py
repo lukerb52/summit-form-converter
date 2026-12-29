@@ -2138,15 +2138,23 @@ class AiSettingsDialog(QDialog):
 
     def _list_models(self):
         try:
-            self._models = self._provider().list_models()
+            provider = self._provider()
+            self._models = provider.list_models()
+            new = provider.new_models()
         except llm.ProviderError as error:
             self.result.setText(str(error))
             return
         chosen = self.model_box.currentText().strip()
         self.model_box.clear()
         self.model_box.addItems(self._models)
+        for index, slug in enumerate(self._models):
+            if slug in new:
+                self.model_box.setItemData(index, f'{slug} is {llm.NEW_MODEL_NOTE}.', Qt.ItemDataRole.ToolTipRole)
         self.model_box.setCurrentText(chosen or (self._models[0] if self._models else ''))
-        self.result.setText(f'{len(self._models)} model(s).' if self._models else 'The provider listed none.')
+        found = f'{len(self._models)} model(s).' if self._models else 'The provider listed none.'
+        if new:
+            found += f' New since this Summit was released, so they may not integrate fully: {", ".join(new)}.'
+        self.result.setText(found)
 
     def _test(self):
         try:
@@ -2158,7 +2166,8 @@ class AiSettingsDialog(QDialog):
             self.result.setText(report['error'])
             return
         self.result.setText(f'Reachable. Tool calls: {report.get("tools", "?")}; '
-                            f'images: {"yes" if report.get("images") else "no"}.')
+                            f'images: {"yes" if report.get("images") else "no"}.'
+                            + (f' {report["model_note"]}' if report.get('model_note') else ''))
 
     def _choose_folder(self):
         folder = prompter.existing_directory(self, 'Folder for the assistant\'s files',

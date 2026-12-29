@@ -4,7 +4,7 @@
 # produced by packaging/make-source-tarball.sh. Content packs are separate
 # (proprietary) and deliberately NOT part of this package.
 pkgname=summit-form-converter
-pkgver=1.0.2
+pkgver=1.0.3
 pkgrel=1
 pkgdesc='Convert PDF tables, scans and CSVs into clean, editable data (Qt desktop app)'
 arch=('any')

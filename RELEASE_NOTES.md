@@ -1,52 +1,33 @@
-# Summit Form Converter 1.0.2
+# Summit Form Converter 1.0.3
 
 Turn supplier PDFs — including scans — into spreadsheets you can check against the
 printed page. Summit reads the document, lays the values out in tables, marks every
 cell that needs a second pair of eyes, and exports to Excel, PDF, CSV or JSON.
 
-This release is mostly about the assistant. You can now show it the result you want and
-watch it convert a PDF to match, step by step, and it can run on a ChatGPT plan. As with
-1.0.1, nothing about the file format, the content pack API or the command line has
-changed, so earlier projects open unchanged.
+This is a small release that fixes **Sign in with ChatGPT**. Since 1.0.2, a ChatGPT
+plan could only see gpt-5.5, and ChatGPT then refused it. As with 1.0.2, nothing about
+the file format, the content pack API or the command line has changed, so earlier
+projects open unchanged.
 
-## New in 1.0.2
+## Fixed in 1.0.3
 
-- **Guided conversion: make a PDF look like an example you already have.** File →
-  **Guided conversion…**, or **Convert like an example…** on the Import step. Pick the
-  PDF, then a PDF, workbook or CSV laid out the way you want, and add any notes. The
-  assistant works through Import, Organize PDF, Scan options, Edit and Export, and the
-  window moves to each step as it goes. A bar of five steps shows where it is. By
-  default it stops before each step until you press **Continue**, so you can see what it
-  is about to do. The example only sets the layout, and every value comes from your
-  PDF. The example file is never changed.
-- **Sign in with ChatGPT.** A ChatGPT plan (Plus, Pro, Business, Edu or Enterprise) can
-  now run the assistant without an API key, as a Claude subscription already could. In
-  AI settings, choose **Sign in with ChatGPT**. Your browser opens, and it hands back to
-  Summit when you're done. Summit uses ChatGPT's Codex service, so use counts against
-  your plan's Codex limits.
-- **A clearer assistant chat.** Each tool call is one line that spins while it runs,
-  then turns into a tick or a cross. A working line shows what the model is doing, how
-  long it has taken and how many tokens it has used. **Esc** stops it. The model's plan
-  appears as a to-do list. New lines fade in, and the chat follows the newest one unless
-  you scroll up (`SUMMIT_REDUCE_MOTION=1` turns the motion off).
-- **Exported files appear in the chat** with **Open**, **Show in folder** and **Copy
-  path**. **Pop out** moves the assistant into a window of its own, and **Dock** puts it
-  back.
-- **File → New** (Ctrl+N) closes the open document and starts with an empty one. It
-  asks you to save unsaved changes first.
-- **Update**, in the menu bar (also **Help → Check for updates…**), shows the version
-  you have, how Summit was installed, and the latest release on GitHub. If a newer one
-  is out, it shows the release notes and how to update your kind of install, and
-  **Download** opens the right file in your browser. Summit checks only when you open
-  this window, never in the background.
+- **Sign in with ChatGPT now offers your plan's models.** Summit asked ChatGPT for its
+  model list as an old version of OpenAI's Codex CLI. A Plus plan therefore saw only
+  gpt-5.5, which was then refused as “not available for this user”. Summit now asks as
+  a current Codex, lists every model your plan offers with the plan's default first,
+  and sends the same client details Codex does. After updating, open AI settings and
+  press **List models** again.
 
-## Fixed in 1.0.2
+## Changed in 1.0.3
 
-- A sign-in kept from an earlier session is now used when you open AI settings.
-  Before, the dialog could stay on Ollama with no model, next to “✓ Signed in to
-  Claude”, and **List models** asked a local Ollama instead of Claude.
-- Long messages in the chat now wrap instead of being cut off at the bubble's edge.
-- The summary after a run no longer repeats the answer shown just above it.
+- **ChatGPT models keep up without a Summit update.** ChatGPT shows a client only the
+  models its Codex version knows about. So once a day, when you use a ChatGPT sign-in,
+  Summit checks GitHub for the latest Codex release and asks ChatGPT as that version.
+  New models then appear in **List models** on their own.
+- **New models are flagged.** A model that this Summit release was never tried with is
+  named under **List models** (and in its tooltip) as one that may not integrate fully.
+  **Test connection** says the same. It may work, but if it misbehaves, pick an
+  unflagged model until a Summit update catches up.
 
 `CHANGELOG.md` keeps the running list.
 
@@ -102,17 +83,20 @@ Jan) or at any OpenAI-compatible service.
 - API keys and sign-in tokens never reach Summit's settings file, your projects, a log
   or a report; they live in the session, your system keychain, or a file only you can
   read, and are scrubbed from every error message.
-- **Update** asks GitHub for the latest release only when you open it. The request
-  sends nothing about you or your documents.
+- **Update** asks GitHub for the latest Summit release only when you open it. The
+  request sends nothing about you or your documents.
+- With a ChatGPT sign-in, Summit asks GitHub for the latest Codex release at most once
+  a day. That request also sends nothing about you or your documents.
+  `SUMMIT_CODEX_RELEASES_URL=` (set to nothing) turns it off.
 
 ## Downloads
 
 | File | For |
 |---|---|
-| `SummitFormConverter-1.0.2-setup.exe` | Windows 10/11 x64 (build 17763 or newer), everything included |
-| `SummitFormConverter-1.0.2-linux-x86_64-glibc2.44.tar.xz` | Linux, portable per-user install |
-| `summit_form_converter-1.0.2-py3-none-any.whl` | Run from source in your own venv |
-| `summit-form-converter-1.0.2.tar.gz` | Corresponding source (what the AUR recipe builds) |
+| `SummitFormConverter-1.0.3-setup.exe` | Windows 10/11 x64 (build 17763 or newer), everything included |
+| `SummitFormConverter-1.0.3-linux-x86_64-glibc2.44.tar.xz` | Linux, portable per-user install |
+| `summit_form_converter-1.0.3-py3-none-any.whl` | Run from source in your own venv |
+| `summit-form-converter-1.0.3.tar.gz` | Corresponding source (what the AUR recipe builds) |
 
 The Windows installer is **per-user by default** and needs no administrator rights;
 run it elevated if you want it for all users. It never takes over your default PDF
@@ -150,7 +134,8 @@ Arch and Artix users: build from the source tarball with the recipe in
   overlong "word" and fail that page; 300 DPI is the tested default.
 - Signing in with ChatGPT uses the same service as OpenAI's Codex CLI. That service
   isn't a published API, so it can change without notice. If it stops working, an
-  OpenAI API key still does.
+  OpenAI API key still does. Models flagged as new in **List models** haven't been
+  tried with this release.
 - Guided conversion is only as good as the model behind it. A small local model may
   skip steps or lose track. Keep **Stop before each step** on until you trust it, and
   check the export as you would any other.

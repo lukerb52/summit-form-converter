@@ -421,8 +421,23 @@ needs a person). Exit 0 clean, 2 needs review, 1 failed.
   `account` / `account_id`; only `account_id` goes in the `chatgpt-account-id` header.
   `CodexProvider` posts to `{base}/responses` with `instructions`, `input` items,
   `store: false`, no `max_output_tokens` (the backend refuses it), and `originator`;
-  `list_models` reads `/models?client_version=CODEX_CLIENT_VERSION` and drops
-  `code_mode_only` and hidden models. Built from github.com/openai/codex
+  `list_models` reads `/models?client_version=` (`client_version()`: `SUMMIT_CODEX_CLIENT_VERSION`
+  if set, else the newer of the bundled `CODEX_CLIENT_VERSION` — 0.180.0 since 2026-12-29 — and
+  `latest_codex_release()`, GitHub's latest `rust-vX.Y.Z` release, asked at most once a day and
+  kept in `codex-release.json` beside `ai-models.json`; settled once per provider, and
+  `tests/__init__.py` sets `SUMMIT_CODEX_RELEASES_URL` empty so no test asks GitHub). When the
+  claimed version is newer than the bundled one, the catalogue is also asked for at the bundled
+  version, and models only the newer client sees (or, if that fails, whose
+  `minimal_client_version` is newer) are `new_models()`: the panel's List models, `--list-models`
+  (stderr) and `test_connection` (`model_note`) say they may not integrate fully. It
+  keeps everything but hidden and `supported_in_api: false` models, `is_default` first, then by
+  `priority` (`_codex_catalogue`). **The backend drops models newer than the client version**, so
+  an old pin (0.124.0) listed only the retiring gpt-5.5, which a Plus account was then refused;
+  still raise the pin each release, as it is what flagged models are measured against. `code_mode_only` models are kept: every current model is one, and xibe
+  sends them plain function tools. Every Codex request carries `originator` and
+  `User-Agent: codex_cli_rs/<version>`; `/responses` also the conversation id as `session_id`,
+  `session-id`, `thread-id` and `x-client-request-id`, as xibe (`src/provider/chatgpt/responses.cpp`)
+  and codex-rs do. Built from github.com/openai/codex
   (`codex-rs/login`, `codex-api`, `models-manager/models.json`); the live backend has
   not been tried from a test. A subscription
   sign-in is the person's own: Summit never signs in by itself, and the plan's terms are
@@ -617,11 +632,17 @@ The following is committed in `69d0a1e` ("work in progress"):
   its menu, `tests/test_bugreport.py`). Released 2026-12-24 (tag `v1.0.1`); no Arch
   `.pkg.tar.zst` was built for it.
 - **1.0.2** (`appinfo.__version__`, `PKGBUILD`, `CHANGELOG.md`, `RELEASE_NOTES.md`):
-  guided conversion, ChatGPT sign-in, the terminal-style chat, File → New, Update. Not
-  yet tagged. `RELEASE_NOTES.md` describes 1.0.2 with an empty Checksums block that
-  `release.sh` fills in the published copy. Its Downloads table and limitations assume
-  a local build (Wine installer, glibc 2.44 archive), as for 1.0.1: the tag-triggered
-  Actions workflows have failed on every tag so far, so `--ci` doesn't work yet.
+  guided conversion, ChatGPT sign-in, the terminal-style chat, File → New, Update.
+  Released 2026-12-28 (tag `v1.0.2` on `37f1b64`, published 2026-12-29 00:06 UTC) with
+  the wheel, source tarball, glibc 2.44 Linux archive and Wine-built installer.
+- **1.0.3** (`appinfo.__version__`, `PKGBUILD`, `version_info.txt`, `CHANGELOG.md`,
+  `RELEASE_NOTES.md`, prepared 2026-12-29): the ChatGPT fix only — current Codex
+  `client_version` and the whole plan catalogue, the daily GitHub Codex-release lookup and
+  flagged new models. Not yet committed or tagged. `RELEASE_NOTES.md` describes 1.0.3 with
+  an empty Checksums block that `release.sh` fills in the published copy. Its Downloads
+  table and limitations assume a local build (Wine installer, glibc 2.44 archive), as for
+  1.0.2: the tag-triggered Actions workflows have failed on every tag so far, so `--ci`
+  doesn't work yet.
 
 Content packs in `../sfp_content_packs/packs`: `turman-mercer` (invoice
 summaries), `turman-mercer-packing-list` (bundles + Bundle Tallies, v1.1.0),
@@ -825,6 +846,18 @@ with 1.0.1. Optionally `CODE_OF_CONDUCT.md`. The README should open with what Su
 is, its status, its licence, and that the official packs are separate and proprietary.
 
 ## Open items / plan
+
+- **Codex client version follows GitHub (user intention, 2026-12-29).** Summit claims the
+  latest Codex release without an app update, and flags models that only the newer version
+  lists as possibly not integrating fully (see the ChatGPT sign-in notes). The live ChatGPT
+  backend has not been tried with it; the GitHub lookup has (0.180.0).
+
+- **Promotional website (user intention, 2026-12-29).** `../site/` is a Hugo site (no theme;
+  `hugo` from that folder builds `public/`) that promotes Summit and sells the **pack-building
+  service**. The existing packs are proprietary to one customer: never list, price or name them
+  (or their suppliers) on the site. Prices live only in `site/data/pricing.yaml`. Owner to
+  decide before launch: real prices, `baseURL`, quote-form endpoint (`params.formAction`),
+  refund policy (`params.guarantee`) and the pack-licence lawyer review above.
 
 - **LLM control of Summit (user intention, 2026-12-16; phases 0–3 done, phase 4 next).** A language
   model should drive Summit: open, extract, inspect, edit and export. It should work from an

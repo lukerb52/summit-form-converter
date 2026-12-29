@@ -305,6 +305,9 @@ class CodexTests(ServerTestCase):
         self.assertEqual(self.headers['authorization'], 'Bearer chatgpt-token-123456')
         self.assertEqual(self.headers['chatgpt-account-id'], 'acct-1')
         self.assertEqual(self.headers['originator'], 'codex_cli_rs')
+        self.assertEqual(self.headers['user-agent'], f'codex_cli_rs/{llm.CODEX_CLIENT_VERSION}')
+        self.assertEqual(self.headers['session-id'], self.headers['session_id'])
+        self.assertEqual(self.headers['thread-id'], self.headers['session_id'])
         self.assertEqual(self.body['instructions'], 'Be careful.')
         self.assertIs(self.body['store'], False)
         self.assertIs(self.body['stream'], True)
@@ -362,18 +365,123 @@ class CodexTests(ServerTestCase):
         self.assertEqual(reply.text, 'Done.')
         self.assertEqual([call.name for call in reply.tool_calls], ['list_checks'])
 
-    def test_only_models_that_call_function_tools_are_offered(self):
+    def test_the_plan_s_whole_catalogue_is_offered_default_first(self):
+        # As the backend answers a current client: code-mode-only models are the plan's
+        # newest and take ordinary function tools, so they are offered (before 1.0.3 they
+        # were dropped, leaving only gpt-5.5, which the backend then refused).
         self.server.add_json({'models': [
-            {'slug': 'gpt-6-astra', 'visibility': 'list', 'tool_mode': 'code_mode_only'},
-            {'slug': 'gpt-5.5', 'visibility': 'list', 'tool_mode': None, 'context_window': 272000,
-             'input_modalities': ['text', 'image']},
-            {'slug': 'codex-auto-review', 'visibility': 'hide'}]})
-        provider = self.codex()
-        self.assertEqual(provider.list_models(), ['gpt-5.5'])
-        self.assertIn(f'client_version={llm.CODEX_CLIENT_VERSION}', self.server.requests[0]['path'])
+            {'slug': 'gpt-5.5', 'visibility': 'list', 'tool_mode': None, 'priority': 14},
+            {'slug': 'gpt-6-sol', 'visibility': 'list', 'tool_mode': 'code_mode_only', 'priority': 7,
+             'context_window': 272000, 'input_modalities': ['text', 'image']},
+            {'slug': 'gpt-6-astra', 'visibility': 'list', 'tool_mode': 'code_mode_only', 'priority': 6},
+            {'slug': 'gpt-6-luna', 'visibility': 'list', 'priority': 8, 'is_default': True},
+            {'slug': 'codex-auto-review', 'visibility': 'hide', 'priority': 1},
+            {'slug': 'internal-only', 'supported_in_api': False, 'priority': 2},
+            {'slug': 'gpt-6-astra', 'priority': 3},
+            {'slug': 'no-priority'}]})
+        provider = self.codex('gpt-6-sol')
+        self.assertEqual(provider.list_models(),
+                         ['gpt-6-luna', 'gpt-6-astra', 'gpt-6-sol', 'gpt-5.5', 'no-priority'])
+        self.assertEqual(self.server.requests[0]['path'],
+                         f'/backend-api/codex/models?client_version={llm.CODEX_CLIENT_VERSION}')
         self.assertEqual(self.headers['chatgpt-account-id'], 'acct-1')
+        self.assertEqual(self.headers['originator'], 'codex_cli_rs')
+        self.assertEqual(self.headers['user-agent'], f'codex_cli_rs/{llm.CODEX_CLIENT_VERSION}')
         self.assertEqual(provider.capabilities(), {'tools': True, 'images': True, 'context': 272000})
         self.assertEqual(len(self.server.requests), 1, 'the catalogue is asked for once')
+
+    def test_the_client_version_is_a_recent_codex_and_can_be_overridden(self):
+        major, minor, _ = (int(part) for part in llm.CODEX_CLIENT_VERSION.split('.'))
+        self.assertGreaterEqual((major, minor), (0, 180), 'older clients get only part of the catalogue')
+        for value, expected in (('0.190.1', '0.190.1'), (' 1.2.3 ', '1.2.3'), ('latest', llm.CODEX_CLIENT_VERSION),
+                                ('0.190', llm.CODEX_CLIENT_VERSION), ('0.1.2&x=y', llm.CODEX_CLIENT_VERSION)):
+            with patch.dict(os.environ, {'SUMMIT_CODEX_CLIENT_VERSION': value}):
+                self.assertEqual(llm.codex_client_version(), expected, value)
+        with patch.dict(os.environ, {'SUMMIT_CODEX_CLIENT_VERSION': '0.190.1'}):
+            self.server.add_json({'models': [{'slug': 'gpt-6-sol'}, {'slug': 'gpt-7'}]})
+            self.server.add_json({'models': [{'slug': 'gpt-6-sol'}]})
+            provider = self.codex()
+            self.assertEqual(provider.list_models(), ['gpt-6-sol', 'gpt-7'])
+            self.assertEqual(provider.new_models(), ['gpt-7'])
+        self.assertIn('client_version=0.190.1', self.server.requests[0]['path'])
+        self.assertEqual(self.headers['user-agent'], 'codex_cli_rs/0.190.1')
+        self.assertIn(f'client_version={llm.CODEX_CLIENT_VERSION}', self.server.requests[1]['path'])
+
+    def releases(self):
+        return patch.dict(os.environ, {'SUMMIT_CODEX_RELEASES_URL': self.server.url + '/repos/openai/codex/releases/latest'})
+
+    def test_the_latest_codex_release_is_asked_of_github_once_a_day(self):
+        with self.releases():
+            self.server.add_json({'tag_name': 'rust-v0.190.0', 'prerelease': False})
+            self.assertEqual(llm.latest_codex_release(now=1000), '0.190.0')
+            self.assertEqual(self.headers['accept'], 'application/vnd.github+json')
+            self.assertEqual(llm.latest_codex_release(now=1000 + 3600), '0.190.0')
+            self.assertEqual(len(self.server.requests), 1, 'within a day the version found is used')
+
+            day = llm.CODEX_RELEASE_CHECK_SECONDS
+            self.server.add_json({'message': 'API rate limit exceeded'}, status=403)
+            self.assertEqual(llm.latest_codex_release(now=1000 + day), '0.190.0', 'a failure keeps the last one')
+            self.server.add_json({'tag_name': 'rust-v0.191.0-alpha.2'})
+            self.assertEqual(llm.latest_codex_release(now=1000 + 2 * day), '0.190.0', 'not a release')
+            self.server.add_json({'tag_name': 'rust-v0.191.0'})
+            self.assertEqual(llm.latest_codex_release(now=1000 + 2 * day + 60), '0.190.0', 'checked a minute ago')
+            self.assertEqual(llm.latest_codex_release(now=1000 + 3 * day), '0.191.0')
+            self.assertEqual(len(self.server.requests), 4)
+        self.assertIsNone(llm.latest_codex_release(now=1000 + 9 * day), 'an empty URL turns the lookup off')
+        self.assertEqual(len(self.server.requests), 4)
+
+    def test_a_newer_codex_release_is_claimed_and_the_models_it_adds_are_flagged(self):
+        with self.releases():
+            self.server.add_json({'tag_name': 'rust-v0.190.0'})
+            self.server.add_json({'models': [{'slug': 'gpt-7', 'is_default': True}, {'slug': 'gpt-6-sol'},
+                                             {'slug': 'gpt-6-luna'}]})
+            self.server.add_json({'models': [{'slug': 'gpt-6-sol'}, {'slug': 'gpt-6-luna'}]})
+            self.server.add(sse({'type': 'response.completed', 'response': {'status': 'completed'}}))
+            provider = self.codex('gpt-7')
+            self.assertEqual(provider.list_models(), ['gpt-7', 'gpt-6-sol', 'gpt-6-luna'])
+            self.assertEqual(provider.new_models(), ['gpt-7'])
+            provider.complete('', [llm.user('Go.')])
+        github, current, bundled, reply = self.server.requests
+        self.assertEqual(github['path'], '/repos/openai/codex/releases/latest')
+        self.assertNotIn('chatgpt-token-123456', json.dumps(github['headers']), 'GitHub gets no sign-in')
+        self.assertEqual(current['path'], '/backend-api/codex/models?client_version=0.190.0')
+        self.assertEqual(current['headers']['user-agent'], 'codex_cli_rs/0.190.0')
+        self.assertEqual(bundled['path'], f'/backend-api/codex/models?client_version={llm.CODEX_CLIENT_VERSION}')
+        self.assertEqual(bundled['headers']['user-agent'], f'codex_cli_rs/{llm.CODEX_CLIENT_VERSION}')
+        self.assertEqual(reply['headers']['user-agent'], 'codex_cli_rs/0.190.0')
+
+    def test_without_the_bundled_list_a_model_s_minimal_client_version_flags_it(self):
+        with self.releases():
+            self.server.add_json({'tag_name': 'rust-v0.190.0'})
+            self.server.add_json({'models': [{'slug': 'gpt-7', 'minimal_client_version': '0.185.0'},
+                                             {'slug': 'gpt-6-sol', 'minimal_client_version': '0.150.0'},
+                                             {'slug': 'gpt-6-luna'}]})
+            self.server.add_json({'error': {'message': 'bad request'}}, status=400)
+            self.assertEqual(self.codex('gpt-7').new_models(), ['gpt-7'])
+
+    def test_an_older_or_missing_release_keeps_the_bundled_version_and_flags_nothing(self):
+        for answer in ({'tag_name': 'rust-v0.170.0'}, {'message': 'Not Found'}):
+            with self.subTest(answer), self.releases():
+                self.server.requests.clear()
+                self.models_file.with_name('codex-release.json').unlink(missing_ok=True)
+                self.server.add_json(answer, status=200 if 'tag_name' in answer else 404)
+                self.server.add_json({'models': [{'slug': 'gpt-6-sol'}]})
+                provider = self.codex('gpt-6-sol')
+                self.assertEqual(provider.list_models(), ['gpt-6-sol'])
+                self.assertEqual(provider.new_models(), [])
+                self.assertEqual(len(self.server.requests), 2, 'no second catalogue is asked for')
+                self.assertIn(f'client_version={llm.CODEX_CLIENT_VERSION}', self.server.requests[1]['path'])
+
+    def test_testing_a_new_model_says_it_may_not_integrate_fully(self):
+        with patch.dict(os.environ, {'SUMMIT_CODEX_CLIENT_VERSION': '0.190.0'}):
+            self.server.add_json({'models': [{'slug': 'gpt-7'}]})
+            self.server.add_json({'models': []})
+            self.server.add(sse({'type': 'response.output_item.done', 'item': {
+                'type': 'function_call', 'call_id': 'c', 'name': 'record_number', 'arguments': '{"number": 7}'}},
+                {'type': 'response.completed', 'response': {'status': 'completed'}}))
+            report = llm.test_connection(self.codex('gpt-7'))
+        self.assertEqual(report['tools'], 'native')
+        self.assertIn('may not integrate fully', report['model_note'])
 
 
 class OllamaTests(ServerTestCase):

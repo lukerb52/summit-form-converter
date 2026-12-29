@@ -203,7 +203,11 @@ ChatGPT plan (Plus, Pro, Business, Edu or Enterprise) can be signed into the sam
 (`--provider openai --sign-in`): the browser comes back to Summit on
 `localhost:1455` by itself, and Summit then speaks the Codex backend's Responses API,
 as the Codex CLI does. Use counts against the plan's Codex limits; an OpenAI API key
-still goes to the regular API. Other providers take
+still goes to the regular API. ChatGPT shows a client only the models its Codex version
+knows, so once a day Summit asks GitHub for the latest Codex release and uses that
+version (`SUMMIT_CODEX_RELEASES_URL=` turns this off; `SUMMIT_CODEX_CLIENT_VERSION=X.Y.Z`
+fixes it). `--list-models` names on stderr any model newer than the Summit release,
+which may not integrate fully. Other providers take
 a key; a provider of your own can be signed into by adding it to `OAUTH` in
 `llm_providers.py`.
 

@@ -6,7 +6,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 project uses [semantic versioning](https://semver.org/): a patch release changes no
 file format, no pack API and no command line.
 
-## [1.0.2] — unreleased
+## [1.0.3] — unreleased
+
+### Fixed
+
+- **Sign in with ChatGPT now offers your plan's models.** Summit asked ChatGPT for its
+  model list as an old Codex version, so a Plus plan saw only gpt-5.5, which was then
+  refused as “not available for this user”. Summit now asks as a current Codex, lists
+  every model the plan offers with the plan's default first, and sends the same client
+  details Codex does. Press **List models** again after updating.
+
+### Changed
+
+- **ChatGPT models keep up without a Summit update.** Once a day, when you use a ChatGPT
+  sign-in, Summit checks GitHub for the latest Codex release and asks ChatGPT as that
+  version, so new models show up in **List models** on their own. Models that this
+  Summit release was never tried with are flagged as new: they may not work fully until
+  Summit is updated. `SUMMIT_CODEX_RELEASES_URL=` (empty) turns the check off.
+
+## [1.0.2] — 2026-12-28
 
 ### Added
 

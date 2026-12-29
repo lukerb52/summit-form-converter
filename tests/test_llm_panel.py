@@ -1053,6 +1053,25 @@ class SignInFirstTests(unittest.TestCase):
         dialog.advanced_button.setChecked(False)
         self.assertEqual(setting(self.settings, 'advanced'), '')
 
+    def test_listing_models_flags_the_ones_newer_than_this_release(self):
+        dialog = self.dialog()
+
+        class Listed:
+            def list_models(self):
+                return ['gpt-7', 'gpt-6-sol']
+
+            def new_models(self):
+                return ['gpt-7']
+
+        with patch.object(dialog, '_provider', Listed):
+            dialog._list_models()
+        self.assertEqual([dialog.model_box.itemText(index) for index in range(dialog.model_box.count())],
+                         ['gpt-7', 'gpt-6-sol'], 'the names stay plain: they are what is sent')
+        self.assertIn('may not integrate fully', dialog.model_box.itemData(0, Qt.ItemDataRole.ToolTipRole))
+        self.assertIsNone(dialog.model_box.itemData(1, Qt.ItemDataRole.ToolTipRole))
+        self.assertEqual(dialog.result.text(), '2 model(s). New since this Summit was released, so they may '
+                                               'not integrate fully: gpt-7.')
+
     def test_signing_in_chooses_the_provider_and_a_model_to_start_with(self):
         dialog = self.dialog()
         self.assertEqual(dialog.model_box.currentText(), '')

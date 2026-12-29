@@ -1305,6 +1305,10 @@ class Provider:
     def list_models(self, cancel=None):
         raise NotImplementedError
 
+    def new_models(self, cancel=None):
+        """Listed models this Summit was not released against: they may not integrate fully."""
+        return []
+
     def capabilities(self, cancel=None):
         """What the server says the model can do: {'tools', 'images', 'context'}, or {}."""
         return {}
@@ -1702,7 +1706,111 @@ class OllamaProvider(Provider):
         return found
 
 
-CODEX_CLIENT_VERSION = '0.124.0'   # the Codex version Summit's requests match, for /models
+# The Codex version Summit's requests claim. The backend gates its catalogue on it: a model
+# whose ``minimal_client_version`` is newer is left out, and the old pin (0.124.0) left a
+# Plus plan with only gpt-5.5, which the backend then refused. Keep it at a recent Codex
+# release (github.com/openai/codex/releases; xibe does the same). Summit follows newer
+# releases without a new build: at most once a day it asks GitHub for the latest one
+# (CODEX_RELEASES_URL; an empty SUMMIT_CODEX_RELEASES_URL turns that off) and claims it.
+# Models only that newer client is shown were never tried with this Summit, so they are
+# flagged (``new_models``). A dotted major.minor.patch in SUMMIT_CODEX_CLIENT_VERSION
+# overrides both.
+CODEX_CLIENT_VERSION = '0.180.0'
+CODEX_RELEASES_URL = 'https://api.github.com/repos/openai/codex/releases/latest'
+CODEX_RELEASE_CHECK_SECONDS = 24 * 3600
+NEW_MODEL_NOTE = (f'new since this Summit was released (Codex {CODEX_CLIENT_VERSION}); '
+                  'it may not integrate fully')
+
+
+def _version_key(value):
+    """(major, minor, patch) of a dotted version, or None."""
+    if isinstance(value, str) and re.fullmatch(r'\d{1,6}\.\d{1,6}\.\d{1,6}', value):
+        return tuple(int(part) for part in value.split('.'))
+    return None
+
+
+def _codex_override():
+    value = os.environ.get('SUMMIT_CODEX_CLIENT_VERSION', '').strip()
+    return value if _version_key(value) else None
+
+
+def codex_client_version(latest=None):
+    """The Codex version Summit claims: SUMMIT_CODEX_CLIENT_VERSION if set, else ``latest``
+    (a release version) when it is newer than the bundled one, else the bundled one."""
+    override = _codex_override()
+    if override:
+        return override
+    newer = _version_key(latest)
+    return latest if newer and newer > _version_key(CODEX_CLIENT_VERSION) else CODEX_CLIENT_VERSION
+
+
+def codex_release_file():
+    """Where the latest Codex release found on GitHub is kept, with when it was checked."""
+    return models_file().with_name('codex-release.json')
+
+
+def latest_codex_release(*, cancel=None, now=None):
+    """The latest Codex release's version (``rust-v0.180.0`` gives '0.180.0'), or None.
+
+    GitHub is asked at most once a day, failed or not; in between, and when it cannot be
+    reached, the last version found is used. Never raises except Cancelled.
+    """
+    url = os.environ.get('SUMMIT_CODEX_RELEASES_URL', CODEX_RELEASES_URL).strip()
+    if not url:
+        return None
+    now = time.time() if now is None else now
+    path = codex_release_file()
+    try:
+        known = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        known = {}
+    known = known if isinstance(known, dict) else {}
+    version = known.get('version') if _version_key(known.get('version')) else None
+    checked = known.get('checked')
+    if isinstance(checked, (int, float)) and 0 <= now - checked < CODEX_RELEASE_CHECK_SECONDS:
+        return version
+    try:
+        data = Http(timeout=10, retries=0).json('GET', url, {'Accept': 'application/vnd.github+json'},
+                                                cancel=cancel)
+    except Cancelled:
+        raise
+    except ProviderError:
+        data = None
+    tag = data.get('tag_name') if isinstance(data, dict) else None
+    found = re.fullmatch(r'rust-v(\d{1,6}\.\d{1,6}\.\d{1,6})', tag.strip()) if isinstance(tag, str) else None
+    if found:
+        version = found.group(1)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(path.name + '.tmp')
+        temporary.write_text(json.dumps({'version': version, 'checked': now}), encoding='utf-8')
+        os.replace(temporary, path)
+    except OSError:
+        pass  # then GitHub is asked again next time
+    return version
+
+
+def _codex_catalogue(items):
+    """The usable entries of a ``/models`` reply, the account's default first, then by priority.
+
+    Hidden models and those marked ``supported_in_api: false`` are left out. Models whose
+    ``tool_mode`` is ``code_mode_only`` stay: every current model is one, and they take the
+    ordinary function tools Summit sends (xibe and Codex's own catalogue list them).
+    """
+    found, seen = [], set()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        slug = item.get('slug') or item.get('id')
+        if not isinstance(slug, str) or not slug or slug in seen:
+            continue
+        if item.get('visibility') in ('hide', 'hidden') or item.get('supported_in_api') is False:
+            continue
+        seen.add(slug)
+        found.append({**item, 'slug': slug})
+    rank = lambda item: (not item.get('is_default'),
+                         item['priority'] if isinstance(item.get('priority'), int) else 1_000_001)
+    return sorted(found, key=rank)
 
 
 class CodexProvider(Provider):
@@ -1711,8 +1819,9 @@ class CodexProvider(Provider):
     The backend takes what the Codex CLI sends: ``instructions`` for the system prompt,
     ``input`` items, ``store: false`` (nothing is kept on OpenAI's side, so every
     request carries the whole conversation) and a streamed reply; it refuses
-    ``max_output_tokens``. Models come from ``/models?client_version=``, and only
-    those that call ordinary function tools are offered.
+    ``max_output_tokens``. Models come from ``/models?client_version=``. Every request names
+    itself as the Codex CLI of ``client_version()`` (``originator`` and User-Agent), as the
+    backend serves and lists models by client.
     """
     adapter = 'codex'
 
@@ -1720,10 +1829,26 @@ class CodexProvider(Provider):
         super().__init__(*args, **options)
         self.conversation = secrets.token_hex(16)   # prompt caching across one run's requests
         self._catalogue = None
+        self._new = set()
+        self._version = None
 
-    def _headers(self):
-        return {**self._auth(), 'OpenAI-Beta': 'responses=experimental', 'session_id': self.conversation,
-                'Accept': 'text/event-stream', **self.headers}
+    def client_version(self, cancel=None):
+        """The Codex version this provider claims, settled on its first request."""
+        if self._version is None:
+            self._version = codex_client_version(None if _codex_override() else latest_codex_release(cancel=cancel))
+        return self._version
+
+    def _identity(self, version=None, cancel=None):
+        version = version or self.client_version(cancel)
+        return {**self._auth(), 'User-Agent': f'codex_cli_rs/{version}', **self.headers}
+
+    def _headers(self, cancel=None):
+        # Codex sends the conversation id under all of these; the backend keys routing and
+        # prompt-cache stickiness on them.
+        conversation = self.conversation
+        return {**self._identity(cancel=cancel), 'OpenAI-Beta': 'responses=experimental', 'session_id': conversation,
+                'session-id': conversation, 'thread-id': conversation, 'x-client-request-id': conversation,
+                'Accept': 'text/event-stream'}
 
     @staticmethod
     def _content(parts, kind='input'):
@@ -1774,7 +1899,7 @@ class CodexProvider(Provider):
     def _complete(self, system, messages, tools, max_tokens, on_text, cancel):
         url = self._url('/responses')
         host = urlsplit(url).netloc
-        response = self.http.open('POST', url, self._headers(), self._body(system, messages, tools, max_tokens),
+        response = self.http.open('POST', url, self._headers(cancel), self._body(system, messages, tools, max_tokens),
                                   cancel=cancel)
         try:
             if _is_json(response):  # the server did not stream
@@ -1821,19 +1946,43 @@ class CodexProvider(Provider):
         said = ''.join(_codex_text(item) for item in output if item.get('type') == 'message')
         return Reply(said, found, _stop(_codex_stop(data), found), _codex_usage(data.get('usage') or {}))
 
+    def _fetch_models(self, version, cancel=None):
+        data = self.http.json('GET', self._url(f'/models?client_version={version}'),
+                              {**self._identity(version), 'OpenAI-Beta': 'responses=experimental',
+                               'Accept': 'application/json'}, cancel=cancel, timeout=30)
+        items = data.get('models', ()) if isinstance(data, dict) else data if isinstance(data, list) else ()
+        return _codex_catalogue(items)
+
     def _models(self, cancel=None):
         if self._catalogue is None:
-            data = self.http.json('GET', self._url(f'/models?client_version={CODEX_CLIENT_VERSION}'),
-                                  {**self._auth(), **self.headers}, cancel=cancel, timeout=30)
-            items = (data or {}).get('models', ()) if isinstance(data, dict) else ()
-            self._catalogue = [item for item in items if isinstance(item, dict) and item.get('slug')]
+            version = self.client_version(cancel)
+            catalogue = self._fetch_models(version, cancel)
+            bundled = _version_key(CODEX_CLIENT_VERSION)
+            new = set()
+            if _version_key(version) > bundled:
+                # What the bundled client is shown is what this Summit was released against;
+                # anything more is new. If that list cannot be had, a model's own
+                # minimal_client_version still tells.
+                try:
+                    known = {item['slug'] for item in self._fetch_models(CODEX_CLIENT_VERSION, cancel)}
+                except Cancelled:
+                    raise
+                except ProviderError:
+                    known = None
+                for item in catalogue:
+                    minimal = _version_key(item.get('minimal_client_version'))
+                    if (known is not None and item['slug'] not in known) or (minimal and minimal > bundled):
+                        new.add(item['slug'])
+            self._catalogue, self._new = catalogue, new
         return self._catalogue
 
     def list_models(self, cancel=None):
-        """The models this plan offers that call function tools (not Codex's code mode)."""
-        usable = [item for item in self._models(cancel) if item.get('visibility', 'list') == 'list'
-                  and item.get('tool_mode') != 'code_mode_only']
-        return sorted(str(item['slug']) for item in usable)
+        """The models this plan offers, the account's default first."""
+        return [str(item['slug']) for item in self._models(cancel)]
+
+    def new_models(self, cancel=None):
+        """Listed models only a Codex newer than the bundled one is shown (NEW_MODEL_NOTE)."""
+        return [slug for slug in self.list_models(cancel) if slug in self._new]
 
     def capabilities(self, cancel=None):
         try:
@@ -1845,7 +1994,7 @@ class CodexProvider(Provider):
         chosen = next((item for item in models if item['slug'] == self.model), None)
         if chosen is None:
             return {}
-        found = {'tools': chosen.get('tool_mode') != 'code_mode_only'}
+        found = {'tools': True}
         if isinstance(chosen.get('input_modalities'), list):
             found['images'] = 'image' in chosen['input_modalities']
         if isinstance(chosen.get('context_window'), int):
@@ -2210,6 +2359,8 @@ def test_connection(provider, *, cancel=None):
         report.update(reachable=True, models=models[:200])
         if inner.model and models and inner.model not in models and f'{inner.model}:latest' not in models:
             report['model_listed'] = False
+        if inner.model in inner.new_models(cancel=cancel):
+            report['model_note'] = f'{inner.model} is {NEW_MODEL_NOTE}.'
     except Cancelled:
         raise
     except ProviderError as error:

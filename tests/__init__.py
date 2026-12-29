@@ -28,3 +28,4 @@ _PRIVATE = Path(tempfile.mkdtemp(prefix='summit-tests-'))
 atexit.register(shutil.rmtree, _PRIVATE, True)
 os.environ.setdefault('SUMMIT_AI_MODELS_FILE', str(_PRIVATE / 'ai-models.json'))
 os.environ.setdefault('SUMMIT_AI_TOKENS_FILE', str(_PRIVATE / 'ai-sign-in.json'))
+os.environ.setdefault('SUMMIT_CODEX_RELEASES_URL', '')  # no test asks GitHub for Codex releases
